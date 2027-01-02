@@ -51,6 +51,7 @@ export function AutomationSetupDecisionField({
         variant="ghost"
         size="sm"
         onClick={() => setAdvancedOpen((open) => !open)}
+        aria-expanded={advancedOpen}
         className="-ml-2 text-xs"
       >
         {t('auto.components.automations.AutomationSetupDecisionField.18f000ad4e', 'Advanced')}
