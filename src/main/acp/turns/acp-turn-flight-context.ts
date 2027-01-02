@@ -22,6 +22,9 @@ export type AcpTurnFlightContext = {
   holdsSteers: () => boolean
   markEnded: () => void
   clearStop: () => void
+  takeInputWaitResume: () => AcpTurnSend | null
+  waitingInputCallId: () => string | null
+  clearInputWait: () => void
   advanceSteers: () => void
   notifyIdle: (promptsDone?: boolean) => void
 }

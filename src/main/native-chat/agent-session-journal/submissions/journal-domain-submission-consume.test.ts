@@ -4,6 +4,10 @@ import type { AgentMessageSource } from '#shared/agent-session/journal/agent-ses
 import { migrateJournalDomainSchema } from '../database/journal-domain-schema'
 import { queuedBefore } from '../queued-messages/queued-message-pause'
 import { journalMailSenderKey } from '../writing/journal-writer-host-facts'
+import {
+  mailMatchesInputWaitPolicy,
+  type JournalMailJoinPolicy
+} from '../journal-automatic-submission'
 import { nextJournalDomainQueueCard } from './journal-domain-submission-consume'
 
 it('keeps a delayed steer out of a replacement turn and releases it when idle', () => {
@@ -145,4 +149,85 @@ it('keeps a stored card whose orchestration kind a newer build wrote behind a re
       )
     )
   expect(['mail-notice', 'task', 'future-kind'].map(held)).toEqual([false, false, true])
+})
+
+it('filters queued mail by worker and conversation input-wait policies', () => {
+  const db = new Database(':memory:')
+  const mk = (id: string, f: Omit<AgentMessageSource['senders'][number], 'party' | 'name'>) => ({
+    party: { address: id, terminalHandle: null, orcaSessionId: null },
+    name: id,
+    ...f
+  })
+  const notice = (
+    senders: AgentMessageSource['senders'],
+    mailbox = 'home',
+    itemOwner?: { botId: string; name: string }
+  ): AgentMessageSource => ({
+    kind: 'agent',
+    senders,
+    orchestration: {
+      message: 'mail-notice',
+      mailbox,
+      dispatchId: null,
+      messages: [],
+      ...(itemOwner ? { itemOwner } : {})
+    }
+  })
+  const w = mk('w1', { relation: 'worker' })
+  const b = mk('b1', { relation: 'none', bot: true })
+  const cw = mk('w2', { relation: 'worker', toConversation: true })
+  const [workerMail, botReq, convoRun] = [notice([w]), notice([b]), notice([cw], 'run:r1')]
+  const evalPolicy = (p: 'worker' | 'conversation', xs: AgentMessageSource[]) =>
+    xs.map((from) => mailMatchesInputWaitPolicy(p, from))
+  expect(
+    evalPolicy('worker', [
+      workerMail,
+      botReq,
+      notice([mk('t1', { relation: 'worker', teammate: true })]),
+      notice([w], 'home', { botId: 'bot-1', name: 'Bot' }),
+      notice([w, b]),
+      convoRun
+    ])
+  ).toEqual([true, false, false, false, false, false])
+  expect(
+    evalPolicy('conversation', [
+      convoRun,
+      notice([mk('b2', { relation: 'none', bot: true, toConversation: true })]),
+      notice([cw], 'home'),
+      workerMail,
+      botReq,
+      notice([cw, w], 'run:r1')
+    ])
+  ).toEqual([true, true, false, false, false, false])
+  try {
+    migrateJournalDomainSchema(db)
+    db.prepare(
+      "INSERT INTO journal_chat_state(session_id,workspace_id,epoch) VALUES('chat','workspace','epoch')"
+    ).run()
+    const insert = db.prepare(`INSERT INTO journal_queue_cards(session_id,epoch,message_id,revision,
+      state,position,payload_json) VALUES('chat','epoch',?,1,'waiting',?,?)`)
+    const cards: [string, AgentMessageSource][] = [
+      ['bot-req', botReq],
+      ['owner-worker', workerMail],
+      ['convo-worker', convoRun]
+    ]
+    for (const [i, [id, from]] of cards.entries()) {
+      const row = { holdReason: null, deliveryMode: 'queue', body: { text: id, from } }
+      insert.run(id, i + 1, JSON.stringify(row))
+    }
+    const mail: [string, 'owed'][] = cards.map(([, from]) => [journalMailSenderKey(from), 'owed'])
+    const pick = (mailJoinsTurn: JournalMailJoinPolicy) =>
+      nextJournalDomainQueueCard(
+        db,
+        { sessionId: 'chat', epoch: 'epoch' },
+        { reopenFloor: null, now: 0, steer: true, automatic: true, mail, mailJoinsTurn }
+      )
+    expect([pick('worker'), pick('conversation'), pick(false)]).toMatchObject([
+      { card: { messageId: 'owner-worker' } },
+      { card: { messageId: 'convo-worker' } },
+      { kind: 'selected', card: null }
+    ])
+  } finally {
+    db.close()
+  }
 })

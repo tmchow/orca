@@ -1,3 +1,4 @@
+import { mailMatchesInputWaitPolicy } from '../../native-chat/agent-session-journal/journal-automatic-submission'
 import { withInputOffer } from '../../native-chat/agent-session-wire/delivery/structured-agent-session-input-admission'
 import { assertLiveInputTurn } from '../../native-chat/agent-session-wire/providers/structured-agent-session-dispatch-input'
 import * as sharedPool from '../shared-server/acp-shared-server-pool'
@@ -18,6 +19,7 @@ import * as stop from '../turns/acp-structured-stop'
 import { acpSteerCommand, refuseLiveModelCommand } from '../turns/acp-pending-steers'
 import { acpSteerMode } from '../turns/acp-steer-mode'
 import { acpDispatchPrompt } from '../turns/acp-prompt-content'
+import type { AcpInputWaitPolicy } from '../turns/acp-turn-dispatch-contract'
 import * as adapterDeps from './acp-structured-session-adapter-deps'
 import { readAcpLiveOptions } from '../options/acp-live-options'
 import * as perm from '../options/acp-deferred-permission-mode'
@@ -43,6 +45,27 @@ import { AcpSessionDispatchGates } from './acp-dispatch-gates'
 type SessionAdapter = adapterTypes.StructuredAgentSessionAdapter
 type SetOptionInput = adapterTypes.StructuredAgentSessionSetOptionInput
 type DispatchOutcome = adapterTypes.AgentSessionDispatchOutcome
+
+function acpInputWaitPolicy(
+  input: Pick<Parameters<SessionAdapter['dispatch']>[0], 'unwatched' | 'body'>
+): AcpInputWaitPolicy {
+  if (input.unwatched) {
+    return true
+  }
+  const { body } = input
+  if (
+    body.origin === 'connector' ||
+    body.asker !== undefined ||
+    body.connectorConversation !== undefined ||
+    body.connectorDelivery !== undefined ||
+    body.connectorClaim !== undefined ||
+    body.automationRun?.toConversation === true ||
+    mailMatchesInputWaitPolicy('conversation', body.from)
+  ) {
+    return 'conversation'
+  }
+  return 'worker'
+}
 
 export class AcpStructuredSessionAdapter implements SessionAdapter {
   readonly atRestCommands: adapterDeps.AcpStructuredSessionAdapterDeps['atRestCommands']
@@ -184,7 +207,8 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
             clientMessageId: input.clientMessageId,
             liveTurnId,
             automaticRelease: input.automaticRelease,
-            unwatched: input.unwatched,
+            inputWaitPolicy: acpInputWaitPolicy(input),
+            from: input.body.from,
             prompt,
             requestedAt: input.requestedAt ?? this.now(),
             steerCommand: acpSteerCommand(session, input.body),
@@ -319,13 +343,13 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
       : 'queue'
   }
 
-  takesMailNow = (id: string): boolean => {
+  takesMailNow = (id: string): boolean | 'worker' | 'conversation' => {
     const session = this.children.sessions.get(id)
-    return (
-      childState.isAcpReadySession(session) &&
-      session.turns.takesMailNow &&
-      !this.dispatchGates.preparing(session)
-    )
+    if (!childState.isAcpReadySession(session)) {
+      return false
+    }
+    const policy = session.turns.takesMailNow
+    return policy !== false && !this.dispatchGates.preparing(session) ? policy : false
   }
 
   takesSendNow = (id: string) => childState.takesSteer(this.children.sessions.get(id))

@@ -7,6 +7,7 @@ import type {
 } from '../status/journal-observer-read'
 import { JournalSqlStatusContext } from '../status/journal-sql-status-context'
 import { readJournalSqlCurrentWork } from '../current-work/journal-sql-current-work'
+import type { JournalMailJoinPolicy } from '../journal-automatic-submission'
 import {
   nextJournalDomainQueueCard,
   type JournalDomainQueuePick,
@@ -105,7 +106,7 @@ export function selectJournalEligibleQueueCard(
   allowSteer: boolean,
   resolved?: Omit<ReturnType<typeof journalDomainInputEligibility>, 'work'>,
   childAcceptsInput = true,
-  mailJoinsTurn: boolean | 'urgent' = true,
+  mailJoinsTurn: JournalMailJoinPolicy = true,
   picks?: JournalQueuePicks,
   takesSendNow = false,
   queueBoundary?: 'drain' | 'hold',

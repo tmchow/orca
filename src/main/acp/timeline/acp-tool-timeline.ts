@@ -154,6 +154,31 @@ export class AcpToolTimeline {
     return { events, tasks }
   }
 
+  /** Close a lingering input-wait call as interrupted before resuming the same turn with mail. */
+  settleInterrupted(
+    turn: string,
+    callId: string,
+    join: ProviderTimelineJoin
+  ): ProviderTimelineEvent[] {
+    const snapshot = this.endedCalls.has(callId) ? undefined : this.tools.get(callId)
+    if (snapshot?.turn !== turn) {
+      return []
+    }
+    const input = this.whole.get(callId)?.input ?? snapshot.body.input
+    this.tools.delete(callId)
+    this.whole.delete(callId)
+    this.unseen.delete(callId)
+    this.endedCalls.set(callId, true)
+    return [
+      {
+        type: 'item.close',
+        item: `tool:${callId}`,
+        body: { ...snapshot.body, input, state: 'failed', endedAs: 'interrupted' },
+        join: { ...join, scopeItems: [`tool:${callId}`] }
+      }
+    ]
+  }
+
   /** A task an earlier app made of a call, still running: the call's updates report it again. */
   restateBackgrounded = (task: { taskId: string; parentToolUseId?: string }): void =>
     this.backgrounded.restate(task)

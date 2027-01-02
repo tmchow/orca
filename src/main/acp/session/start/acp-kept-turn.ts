@@ -99,7 +99,7 @@ export async function carryOnKeptAcpAgent<Opened>(
   child: AcpStructuredChild,
   deps: Pick<
     AcpStructuredSessionAdapterDeps,
-    'keptWork' | 'spec' | 'optionWriteTimeoutMs' | 'logger' | 'onEvent'
+    'keptWork' | 'spec' | 'optionWriteTimeoutMs' | 'logger' | 'onEvent' | 'onDispatchSettledLate'
   >,
   signal: AbortSignal
 ): Promise<Opened> {
@@ -146,10 +146,11 @@ export async function carryOnKeptAcpAgent<Opened>(
       child.lane?.beginCommand(command)
     }
     const journaled = unopened === null
-    // A prompt-steered dialect can have steers already on the wire behind the active prompt. The
+    const extraSendIds = work?.unansweredSendIds?.filter((id) => id !== clientMessageId) ?? []
+    // Only prompt-steered dialects have steers already on the wire behind the active prompt. The
     // newest prompts answer the newest sends, so each binds from the end; one left without a prompt
     // stays unbound.
-    const steerIds = work?.unansweredSendIds?.filter((id) => id !== clientMessageId) ?? []
+    const steerIds = child.spec.dialect.promptSteers ? extraSendIds : []
     const [activePrompt, ...steerPrompts] = bindKeptAcpPrompts(
       steerIds.length + 1,
       kept.earlierPrompts?.(steerIds.length + 1) ?? []
@@ -177,6 +178,16 @@ export async function carryOnKeptAcpAgent<Opened>(
       journaled,
       renumber
     )
+    if (!child.spec.dialect.promptSteers && child.spec.dialect.inputWait) {
+      for (const skippedId of extraSendIds) {
+        deps.onDispatchSettledLate?.({
+          sessionId: child.sessionId,
+          clientMessageId: skippedId,
+          state: 'unknown',
+          reason: 'Orca restarted before delivery could be confirmed'
+        })
+      }
+    }
     for (const [index, steerId] of steerIds.entries()) {
       const prompt = steerPrompts[index]
       if (prompt) {

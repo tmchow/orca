@@ -1,3 +1,4 @@
+import { mailMatchesInputWaitPolicy } from '../../native-chat/agent-session-journal/journal-automatic-submission'
 import { AgentSessionOptionRejectedError } from '../../native-chat/agent-session-wire/options/structured-agent-session-option-error'
 import type { AcpStructuredSession } from '../session/acp-structured-session-contract'
 import { acpSteerCommandText } from '#shared/agent-session/requests/acp-command-text'
@@ -14,6 +15,7 @@ import type {
 import type { AcpSteeringOutcome } from '../acp-dialects/acp-steering-dialect'
 import { AcpAgentError } from '../transport/acp-errors'
 import type {
+  AcpInputWaitPolicy,
   AcpSteerMode,
   AcpStructuredTurnsDeps,
   AcpTurnSend
@@ -55,7 +57,7 @@ export function acpSteerCommand(session: AcpStructuredSession, body: AgentJourna
   }
 }
 
-type Steer = { send: AcpTurnSend; mode: AcpSteerMode }
+type Steer = { send: AcpTurnSend; mode: AcpSteerMode | 'resume' }
 // Real OMP answers _session/steering with promptRequired 2-22 ms before session/prompt settles.
 // Give an ending turn a 1.5 s grace (~70x margin) to finish as success before cancelling a stuck turn.
 export const ACP_PROMPT_REQUIRED_GRACE_MS = 1_500
@@ -81,8 +83,8 @@ export class AcpPendingSteers {
       launchPromptSteer?: (send: AcpTurnSend) => void
       /** Remaining ms to defer a promptRequired cancel while the active turn still has live work. */
       liveWorkWaitMs?: () => number
-      /** The prompt only waits for input, so mail may cancel it. */
-      waitsForInput?: () => boolean
+      /** Policy allowing eligible mail to resume the active input wait in place; false if not waiting. */
+      inputWaitPolicy?: () => AcpInputWaitPolicy | false
       onSettled: () => void
     }
   ) {}
@@ -91,33 +93,53 @@ export class AcpPendingSteers {
     return this.queue.length > 0 || this.inFlight !== null
   }
 
+  /** Pop a queued input-wait mail continuation if it leads the queue and passes pre-start checks. */
+  takeInputWaitResume(): AcpTurnSend | null {
+    while (!this.inFlight && !this.ended && this.queue[0]?.mode === 'resume') {
+      const next = this.queue.shift()!
+      if (!this.rejectIfBlocked(next.send, 'resume')) {
+        return next.send
+      }
+    }
+    return null
+  }
+
   submit(send: AcpTurnSend, steer: AcpSteerMode): void {
     // Concurrent-prompt dialects steer via session/prompt without cancelling the active turn.
-    const mode =
-      this.deps.dialect?.promptSteers === true
-        ? 'wait'
-        : this.cancelsToSteer(send, steer)
-          ? 'cancel'
-          : steer
-    this.queue.push({ send, mode })
-    if (mode === 'cancel' && this.turns.busy()) {
+    const promptSteers = this.deps.dialect?.promptSteers === true
+    const mode: Steer['mode'] = promptSteers ? 'wait' : this.interruptMode(send, steer) || steer
+    if (mode === 'cancel') {
+      // Send-Now preempts unstarted input-wait resumes; demote to 'mail' so a later wait_agent can resume.
+      let insertAt = this.queue.length
+      for (let i = 0; i < this.queue.length; i += 1) {
+        const queued = this.queue[i]!
+        if (queued.mode === 'resume') {
+          queued.mode = 'mail'
+          if (insertAt === this.queue.length) {
+            insertAt = i
+          }
+        }
+      }
+      this.queue.splice(insertAt, 0, { send, mode })
+    } else {
+      this.queue.push({ send, mode })
+    }
+    if ((mode === 'cancel' || mode === 'resume') && this.turns.busy()) {
       this.turns.cancel()
     } else {
       this.advance()
     }
   }
 
-  private cancelsToSteer(send: AcpTurnSend, mode: AcpSteerMode): boolean {
-    if (
-      mode === 'mail' &&
-      send.automaticRelease &&
-      this.deps.dialect?.inputWait &&
-      !this.turns.waitsForInput?.()
-    ) {
-      // The wait ended while this mail was prepared; only a person may cut working turns.
-      return false
+  private interruptMode(send: AcpTurnSend, mode: AcpSteerMode): 'resume' | 'cancel' | false {
+    if (mode === 'mail' && send.automaticRelease && this.deps.dialect?.inputWait) {
+      const policy = this.turns.inputWaitPolicy?.() ?? false
+      // Re-verify policy here because automatic release skips liveTurnId checks.
+      return policy !== false && mailMatchesInputWaitPolicy(policy, send.from) ? 'resume' : false
     }
     return !this.deps.steering && !this.deps.steeringUnconfirmed && !send.steerCommand
+      ? 'cancel'
+      : false
   }
 
   /** Held steers join the running turn now, or interrupt it when the agent turned out not to steer. */
@@ -163,10 +185,13 @@ export class AcpPendingSteers {
         } while (steer && this.turns.canPromptSteer?.())
         return
       }
-      if (next.mode !== 'wait' && this.cancelsToSteer(next.send, next.mode)) {
-        next.mode = 'cancel'
+      if (next.mode !== 'wait' && next.mode !== 'cancel' && next.mode !== 'resume') {
+        const decided = this.interruptMode(next.send, next.mode)
+        if (decided) {
+          next.mode = decided
+        }
       }
-      if (next.mode === 'cancel') {
+      if (next.mode === 'cancel' || next.mode === 'resume') {
         this.clearPromptRequiredTimer()
         this.turns.cancel()
         return
@@ -190,7 +215,9 @@ export class AcpPendingSteers {
     // Only an interrupt-only send intentionally starts a prompt after the named turn ends.
     const changed =
       send.liveTurnId !== undefined &&
-      (starting ? starting !== 'cancel' : send.liveTurnId !== this.deps.lane.openTurnId)
+      (starting
+        ? starting !== 'cancel' && starting !== 'resume'
+        : send.liveTurnId !== this.deps.lane.openTurnId)
     const refusal = changed ? undelivered() : send.rejectBeforeStart?.()
     if (!refusal) {
       return false

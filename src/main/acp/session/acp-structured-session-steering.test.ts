@@ -8,7 +8,15 @@ import {
   createQueuedMessageTestRig,
   QUEUED_RIG_CALLER
 } from '../../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig.test-fixture'
-import { eventually } from '../../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig-provider.test-fixture'
+import {
+  eventually,
+  type RigSendOptions
+} from '../../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig-provider.test-fixture'
+import { createStructuredAgentSessionLogger } from '../../native-chat/agent-session-wire/host/structured-agent-session-logger'
+import { AcpStructuredLane } from '../journal/acp-structured-lane'
+import { AcpStructuredOptions } from '../options/acp-structured-options'
+import { AcpStructuredTurns } from '../turns/acp-structured-turns'
+import { carryOnKeptAcpAgent } from './start/acp-kept-turn'
 import type { StructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-host'
 import {
   HOST_TEST_SESSION,
@@ -29,6 +37,21 @@ const MAIL: AgentMessageSource = {
   senders: [],
   orchestration: { message: 'mail-notice', mailbox: 'term_sender', dispatchId: null, messages: [] }
 }
+const party = (id: string) => ({ address: id, terminalHandle: null, orcaSessionId: null })
+const mailFrom = (
+  senders: AgentMessageSource['senders'],
+  mailbox = 'home'
+): AgentMessageSource => ({
+  kind: 'agent',
+  senders,
+  orchestration: { message: 'mail-notice', mailbox, dispatchId: null, messages: [] }
+})
+const WORKER_MAIL = mailFrom([{ party: party('w1'), name: 'W1', relation: 'worker' }])
+const CONVO_MAIL = mailFrom(
+  [{ party: party('w2'), name: 'W2', relation: 'worker', toConversation: true }],
+  'run:r1'
+)
+const BOT_MAIL = mailFrom([{ party: party('b1'), name: 'B1', relation: 'none', bot: true }])
 const EXTENSION = '_session/steering'
 const PROMPT = 'session/prompt'
 const CANCEL = 'session/cancel'
@@ -55,6 +78,7 @@ async function openChat(
     dialect?: AcpDialect
     stopGraceMs?: number
     onClose?: (child: FakeAcpChild) => Promise<boolean>
+    firstSend?: RigSendOptions
   } = {}
 ) {
   const spec = {
@@ -150,7 +174,11 @@ async function openChat(
     )
     return frames()[index]!
   }
-  const send = rig.send('Keep working.', undefined, { typedBy: { by: 'host' } })
+  const send = rig.send(
+    'Keep working.',
+    undefined,
+    options.firstSend ?? { typedBy: { by: 'host' } }
+  )
   expect(await send.result).toMatchObject({ ok: true })
   const first = await request(PROMPT)
   await eventually(async () => {
@@ -184,9 +212,8 @@ async function openChat(
       })
     })
   }
-  const mail = async () => {
-    const result = await rig.send(MAIL_TEXT, 'queue-if-active', { internal: true, from: MAIL })
-      .result
+  const mail = async (from: AgentMessageSource = MAIL, text: string = MAIL_TEXT) => {
+    const result = await rig.send(text, 'queue-if-active', { internal: true, from }).result
     if (!result.ok || !('queued' in result.value)) {
       throw new Error(`Expected a mail card: ${JSON.stringify(result)}`)
     }
@@ -345,28 +372,172 @@ describe('ACP orchestration mail steering', () => {
     expect(chat.methods()).toEqual([PROMPT, PROMPT, PROMPT])
   })
 
-  it('ends a DSH turn that only waits for input with queued mail, never with a message', async () => {
-    const chat = await openChat(undefined, 'dsh')
-    const { agent, rig } = chat
-    const call = (sessionUpdate: string, toolCallId: string, rest: object) =>
-      agent.notify('session/update', {
+  const waitAndResume = async (chat: Awaited<ReturnType<typeof openChat>>, callId: string) => {
+    const call = (sessionUpdate: string, rest: object) =>
+      chat.agent.notify('session/update', {
         sessionId: SESSION,
-        update: { sessionUpdate, toolCallId, ...rest }
+        update: { sessionUpdate, toolCallId: callId, ...rest }
       })
-    expect(await rig.send('Also check this.', 'queue-if-active').result).toMatchObject({ ok: true })
-    const draft = await chat.mail()
-    call('tool_call', 'wait', { title: 'wait_agent', status: 'in_progress', rawInput: {} })
+    call('tool_call', { title: 'wait_agent', status: 'in_progress', rawInput: {} })
     await chat.request(CANCEL)
-    call('tool_call_update', 'wait', { status: 'failed', content: [] })
-    agent.reply(chat.first, { stopReason: 'cancelled' })
-    expect((await chat.request(PROMPT, 1)).params).toEqual({
+    call('tool_call_update', { status: 'failed', content: [] })
+    chat.agent.reply(chat.first, { stopReason: 'cancelled' })
+    return chat.request(PROMPT, 1)
+  }
+
+  it.each([
+    { label: 'unwatched', heldText: 'Also check this.', okFrom: MAIL, okText: MAIL_TEXT },
+    {
+      label: 'connector takes only conversation mail',
+      firstSend: { internal: true as const, origin: 'connector' as const },
+      heldFrom: WORKER_MAIL,
+      heldText: 'Private owner report.',
+      okFrom: CONVO_MAIL,
+      okText: 'Thread worker report.'
+    },
+    {
+      label: 'watched non-connector takes only worker mail',
+      firstSend: { internal: true as const },
+      heldFrom: BOT_MAIL,
+      heldText: 'Unrelated bot question.',
+      okFrom: WORKER_MAIL,
+      okText: 'Owned worker report.'
+    }
+  ])('resumes DSH input-wait turn in place: $label', async (c) => {
+    const chat = await openChat(undefined, 'dsh', c.firstSend ? { firstSend: c.firstSend } : {})
+    let heldDraft: string | null = null
+    if (c.heldFrom) {
+      heldDraft = await chat.mail(c.heldFrom, c.heldText)
+    } else {
+      expect(await chat.rig.send(c.heldText, 'queue-if-active').result).toMatchObject({ ok: true })
+    }
+    const okDraft = await chat.mail(c.okFrom, c.okText)
+    const resumed = await waitAndResume(chat, 'wait')
+    expect(resumed.params).toEqual({
       sessionId: SESSION,
-      prompt: [{ type: 'text', text: MAIL_TEXT }]
+      prompt: [{ type: 'text', text: c.okText }]
+    })
+    if (heldDraft) {
+      expect(await chat.submissions(heldDraft)).toEqual([])
+    }
+    chat.agent.notify('session/update', {
+      sessionId: SESSION,
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Handled.' } }
     })
     await eventually(async () => {
-      expect(await chat.submissions(draft)).toMatchObject([{ dispatchState: 'accepted' }])
+      expect(await chat.submissions(okDraft)).toMatchObject([
+        { dispatchState: 'accepted', answeredInTurn: { via: 'steer' } }
+      ])
     })
     expect(chat.methods()).toEqual([PROMPT, CANCEL, PROMPT])
+    chat.agent.reply(resumed, { stopReason: 'end_turn' })
+    expect((await chat.request(PROMPT, 2)).params).toEqual({
+      sessionId: SESSION,
+      prompt: [{ type: 'text', text: c.heldText }]
+    })
+    expect((await chat.endedTurns(1))[0]).toMatchObject({
+      userItemId: agentJournalSubmissionKey(chat.send.id),
+      state: 'completed'
+    })
+  })
+
+  it('settles skipped unanswered sends as unknown on kept DSH relay reattach', async () => {
+    const chat = await openChat(undefined, 'dsh', { firstSend: { internal: true } })
+    const draft = await chat.mail(WORKER_MAIL, 'Worker report before restart.')
+    await waitAndResume(chat, 'wait-reattach')
+    const [pendingMail] = await chat.submissions(draft)
+    expect(pendingMail).toMatchObject({ dispatchState: 'pending' })
+    const history = await chat.rig.host.history({ sessionId: HOST_TEST_SESSION, direction: 'tail' })
+    const turnItem = (history.ok ? history.page.items : []).find((i) => i.body.kind === 'turn')
+    const turnId = turnItem?.body.kind === 'turn' ? turnItem.body.turnId : null
+    expect(turnId).not.toBeNull()
+
+    const noop = () => {}
+    const neverPrompt = () => new Promise<{ stopReason: 'end_turn' }>(() => {})
+    const { agent, dialect } = DSH_LAUNCH_SPEC
+    const lane = new AcpStructuredLane({
+      sink: { tryAppendTransition: () => ({ accepted: true }) },
+      sessionId: HOST_TEST_SESSION,
+      providerSessionId: SESSION,
+      agent,
+      agentName: agent,
+      generation: 'reattach-gen',
+      dialect,
+      logger: createStructuredAgentSessionLogger(),
+      onInputAccepted: noop,
+      onFailed: noop
+    })
+    const connection = {
+      initialize: async () => ({ protocolVersion: 1, agentCapabilities: {} }),
+      prompt: neverPrompt,
+      cancel: async () => {},
+      requestExtension: async () => ({}),
+      kept: {
+        agentExited: false,
+        owesPrompt: false,
+        replayKey: 'r1',
+        promptReplayedWhole: true,
+        earlierPrompt: neverPrompt,
+        earlierPrompts: () => [{ whole: true, answered: neverPrompt }],
+        openWork: () => [],
+        releaseOutput: noop
+      }
+    }
+    const turns = new AcpStructuredTurns({
+      connection,
+      lane,
+      agentName: agent,
+      dialect,
+      agentKept: true,
+      now: () => 10,
+      withdrawRequests: noop,
+      withdrawPromptRequests: noop,
+      settle: noop,
+      sessionLost: noop
+    })
+    try {
+      const child = {
+        sessionId: HOST_TEST_SESSION,
+        spec: DSH_LAUNCH_SPEC,
+        permission: 'own' as const,
+        connection,
+        lane,
+        turns,
+        options: new AcpStructuredOptions(dialect),
+        closeRequested: false,
+        failureClose: null,
+        journalClosed: null,
+        ended: false
+      }
+      await carryOnKeptAcpAgent(
+        {},
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: carryOnKeptAcpAgent reads only these child fields.
+        child as unknown as Parameters<typeof carryOnKeptAcpAgent>[1],
+        {
+          spec: DSH_LAUNCH_SPEC,
+          keptWork: async () => ({
+            turnId,
+            unansweredSendId: chat.send.id,
+            unansweredSendIds: [chat.send.id, pendingMail!.clientMessageId]
+          }),
+          onDispatchSettledLate: (s) => void chat.rig.host.mutations.settleLateDispatch(s)
+        },
+        new AbortController().signal
+      )
+      expect([...turns.heldSends]).toEqual([chat.send.id])
+    } finally {
+      turns.end('test cleanup')
+      lane.dispose()
+    }
+    await eventually(async () =>
+      expect(await chat.submissions(draft)).toMatchObject([
+        {
+          clientMessageId: pendingMail!.clientMessageId,
+          dispatchState: 'unknown',
+          reason: 'Orca restarted before delivery could be confirmed'
+        }
+      ])
+    )
   })
 
   it('cancels a working DSH turn for mail a person sends now', async () => {

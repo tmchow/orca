@@ -1,6 +1,10 @@
 import type { SessionUpdate } from '../generated/acp-protocol.generated'
 import { acpPromptTurnId } from '../timeline/acp-prompt-turns'
-import type { AcpStructuredTurnsDeps, AcpTurnSend } from './acp-turn-dispatch-contract'
+import type {
+  AcpInputWaitPolicy,
+  AcpStructuredTurnsDeps,
+  AcpTurnSend
+} from './acp-turn-dispatch-contract'
 
 /** A model step's tool calls arrive one by one, so a lone wait may still get company. */
 const INPUT_WAIT_SETTLE_MS = 150
@@ -22,7 +26,20 @@ export class AcpInputWait {
   }
 
   get waiting(): boolean {
-    return this.settled && this.call === this.waitingCall() && !this.deps.requestsOpen?.()
+    return (
+      this.settled &&
+      this.call !== null &&
+      this.call === this.waitingCall() &&
+      !this.deps.requestsOpen?.()
+    )
+  }
+
+  get policy(): AcpInputWaitPolicy | false {
+    return this.waiting ? (this.activePrompt()?.inputWaitPolicy ?? false) : false
+  }
+
+  get waitingCallId(): string | null {
+    return this.call
   }
 
   observe(update: SessionUpdate | undefined): void {
@@ -58,8 +75,7 @@ export class AcpInputWait {
   private waitingCall(): string | null {
     const wait = this.deps.dialect?.inputWait
     const prompt = wait && !this.ownRounds ? this.activePrompt() : undefined
-    // Whoever waits for this turn's result would take the cut turn as its end.
-    if (!wait || !prompt?.unwatched) {
+    if (!wait || !prompt?.inputWaitPolicy) {
       return null
     }
     const { tools } = this.deps.lane.translator.ownership

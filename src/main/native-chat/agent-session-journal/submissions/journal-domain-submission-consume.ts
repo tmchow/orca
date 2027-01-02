@@ -32,6 +32,10 @@ import {
 import { assertQueuedCardConsumable } from '../queued-messages/journal-queue-mail-eligibility'
 import { agentSessionSendBodyFingerprint } from '../../../../shared/agent-session/requests/structured-agent-session-send-mutation'
 import { QueuedMessageNotOwedError } from '../queued-messages/queued-message-consume-error'
+import {
+  mailMatchesInputWaitPolicy,
+  type JournalMailJoinPolicy
+} from '../journal-automatic-submission'
 import { queuedForSavedAgent, type QueuedMessageRow } from '../queued-messages/queued-message-table'
 
 type Submission = Extract<JournalWriterOperation, { kind: 'submission' }>
@@ -58,7 +62,7 @@ type JournalDomainQueueSelection = {
   /** The turn has not taken in earlier mail yet: only more mail and steers may join it. */
   mailOnly?: boolean
   /** False keeps mail out of a running turn, as for a person's card queued without steering. */
-  mailJoinsTurn?: boolean | 'urgent'
+  mailJoinsTurn?: JournalMailJoinPolicy
   /** Model-step queue boundary while background work keeps the prompt open: `'drain'` drains
    *  a person's queued non-command follow-ups, Tasks and turn-sharing automation runs in order;
    *  `'hold'` keeps later mail behind them. */
@@ -278,11 +282,12 @@ export function nextJournalDomainQueueCard(
         !pick &&
         selection.cardJoinsTurn?.(card) !== false
       const joinsByBoundary = boundaryEligible && selection.queueBoundary === 'drain'
+      const mailPolicy = selection.mailJoinsTurn ?? true
       const joins =
         card.deliveryMode === 'steer' ||
         (mail &&
-          selection.mailJoinsTurn !== false &&
-          (selection.mailJoinsTurn !== 'urgent' || mail.messages.some(({ urgent }) => urgent)) &&
+          mailPolicy !== false &&
+          mailMatchesInputWaitPolicy(mailPolicy, card.body.from) &&
           !pastBoundaryQueuedCard) ||
         joinsByBoundary
       if (steer && (card.body.command || !joins)) {

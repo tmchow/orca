@@ -1,10 +1,48 @@
 import type { JournalQueuePicks } from './submissions/journal-domain-submission-consume'
-import type { AgentMessageSource } from '../../../shared/agent-session/journal/agent-session-message-source'
+import {
+  orchestrationMailNotice,
+  type AgentMessageSource
+} from '../../../shared/agent-session/journal/agent-session-message-source'
 import type { AgentJournalMessageItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
 import type { StructuredMessageSteeringInputs } from '../../../shared/agent-session/options/codex-message-compiler'
 import type { StructuredAgentSessionTargetSelection } from '../../../shared/agent-session/requests/structured-agent-session-send-mutation'
 import type { JournalCurrentWorkAuthority } from './status/journal-observer-read'
 import type { JournalSqlFailure } from './journal-sql-failure'
+
+/** Whether other agents' mail may join a running turn (`false`: hold; `true`: any mail;
+ *  `'urgent'`: Codex writing answer; `'worker'`/`'conversation'`: watched DSH input waits). */
+export type JournalMailJoinPolicy = boolean | 'urgent' | 'worker' | 'conversation'
+
+export function mailMatchesInputWaitPolicy(
+  policy: Exclude<JournalMailJoinPolicy, false>,
+  from: AgentMessageSource | undefined
+): boolean {
+  const notice = orchestrationMailNotice(from)
+  if (!notice) {
+    return false
+  }
+  if (policy === true) {
+    return true
+  }
+  if (policy === 'urgent') {
+    return notice.messages.some(({ urgent }) => urgent === true)
+  }
+  const senders = from?.senders ?? []
+  if (senders.length === 0) {
+    return false
+  }
+  if (policy === 'worker') {
+    return (
+      notice.itemOwner === undefined &&
+      senders.every((s) => s.relation === 'worker' && !s.toConversation && !s.bot && !s.teammate)
+    )
+  }
+  // Matches `isConversationReport` provenance so non-owner threads never ingest owner mail.
+  return senders.every(
+    (s) =>
+      s.toConversation === true && (s.relation !== 'worker' || notice.mailbox.startsWith('run:'))
+  )
+}
 
 /** Only external owner observations cross the port; SQL derives work and card eligibility. */
 export type JournalAutomaticSelection = {
@@ -17,10 +55,8 @@ export type JournalAutomaticSelection = {
     stopping: boolean
   } | null
   steering: StructuredMessageSteeringInputs
-  /** Whether other agents' mail may join a running turn. False where the provider can only take a
-   *  new message by cancelling its prompt (`steering: 'queue'`); that mail waits for the turn's end.
-   *  'urgent': only mail marked so, since Codex is writing its answer. */
-  mailJoinsTurn: boolean | 'urgent'
+  /** Whether other agents' mail may join a running turn; see `JournalMailJoinPolicy`. */
+  mailJoinsTurn: JournalMailJoinPolicy
   /** The agent reads a send now with those it has yet to read, so unread sends hold no card. */
   takesSendNow?: true
   /** Model-step queue boundary while background work keeps the running prompt open: `'drain'`

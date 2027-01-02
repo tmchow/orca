@@ -1,6 +1,7 @@
 import type { SubmissionRejectionFact } from '#shared/agent-session/failures/agent-session-failure'
 import type { AgentJournalDispatchRejection } from '#shared/agent-session/failures/agent-session-failure-words'
 import type { AgentJournalItemIdentity } from '#shared/agent-session/journal/agent-session-journal-identity'
+import type { AgentMessageSource } from '#shared/agent-session/journal/agent-session-message-source'
 import type { AcpDialect } from '../acp-dialects/acp-dialect'
 import type { AcpSessionSteering } from '../acp-dialects/acp-steering-dialect'
 import type { AcpAgentError } from '../transport/acp-errors'
@@ -23,11 +24,14 @@ export type AcpDispatchSettlement = { clientMessageId: string } & (
   | { state: 'unknown'; reason: string }
 )
 
+export type AcpInputWaitPolicy = true | 'worker' | 'conversation'
+
 // `adopted`: an earlier app's prompt, whose acceptance no replay settles.
 export type AcpTurnSend = {
   liveTurnId?: string
   automaticRelease?: true
-  unwatched?: true
+  inputWaitPolicy?: AcpInputWaitPolicy
+  from?: AgentMessageSource
   clientMessageId: string
   prompt: ContentBlock[]
   requestedAt: number

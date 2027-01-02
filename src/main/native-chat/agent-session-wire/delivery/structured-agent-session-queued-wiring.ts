@@ -1,4 +1,5 @@
 import { holdRefusedModels } from '../operations/structured-agent-session-provider-switch-owed-work'
+import type { JournalMailJoinPolicy } from '../../agent-session-journal/journal-automatic-submission'
 import { isBotGroupMemberSession } from '../../../../shared/bots/groups/bot-group'
 import type { StructuredAgentSessionMutationContext } from '../operations/structured-agent-session-mutation-context'
 import type {
@@ -91,17 +92,25 @@ export function wireStructuredAgentSessionQueuedMessages(
         record && isBotGroupMemberSession(sessionId)
           ? ctx.deps.resolveDefaultTargetSelection?.(record)?.agent
           : undefined
+      const steersMail =
+        !!record &&
+        !approvalModeDiffers &&
+        (ctx.deps.adapter.steeringMode?.(sessionId) ??
+          ctx.deps.agents.capabilities(record.provider)?.steering) !== 'queue'
+      const mailJoinsTurn: JournalMailJoinPolicy = !record
+        ? true
+        : steersMail
+          ? live.steering.kind === 'codex' && live.steering.writingAnswer
+            ? 'urgent'
+            : true
+          : approvalModeDiffers
+            ? false
+            : (ctx.deps.adapter.takesMailNow?.(sessionId) ?? false)
       return {
         ...live,
         // A provider that takes input mid-turn only by cancelling its prompt gets mail after the turn.
         // One writing its answer gets it at the turn's next step, unless it is urgent.
-        mailJoinsTurn:
-          !record ||
-          (!approvalModeDiffers &&
-            (ctx.deps.adapter.takesMailNow?.(sessionId) ||
-              (ctx.deps.adapter.steeringMode?.(sessionId) ??
-                ctx.deps.agents.capabilities(record.provider)?.steering) !== 'queue') &&
-            (live.steering.kind === 'codex' && live.steering.writingAnswer ? 'urgent' : true)),
+        mailJoinsTurn,
         ...(ctx.deps.adapter.takesSendNow?.(sessionId) ? { takesSendNow: true as const } : {}),
         ...(queueBoundary ? { queueBoundary } : {}),
         ...(released ? { cardPicksApply: true as const } : {}),

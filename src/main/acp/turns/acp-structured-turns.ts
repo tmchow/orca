@@ -7,6 +7,7 @@ import type {
 import type { AcpPromptCancel } from '../acp-dialects/acp-dialect'
 import { startsWithAcpCommand } from '../options/acp-session-slash-command'
 import { acpPromptTurnId, type AcpPromptOpening } from '../timeline/acp-prompt-turns'
+import { isAcpSubstantiveUpdate } from '../timeline/acp-session-update'
 import {
   acpPromptRequestedRenameTitle,
   type AcpRequestedRename
@@ -23,6 +24,7 @@ import {
   type AcpEarlierPromptAnswer
 } from './acp-structured-turn-settlement'
 import type {
+  AcpInputWaitPolicy,
   AcpSteerMode,
   AcpStructuredTurnsDeps,
   AcpTurnSend as Send
@@ -73,7 +75,7 @@ export class AcpStructuredTurns {
               ACP_PROMPT_REQUIRED_GRACE_MS
             )
           : 0,
-      waitsForInput: () => this.inputWait.waiting,
+      inputWaitPolicy: () => this.inputWait.policy,
       onSettled: () => {
         this.flight.queueBoundary.sync()
         this.notifyIdle()
@@ -94,6 +96,9 @@ export class AcpStructuredTurns {
         this.stopAt = null
         this.stopCancel = null
       },
+      takeInputWaitResume: () => this.steers.takeInputWaitResume(),
+      waitingInputCallId: () => this.inputWait.waitingCallId,
+      clearInputWait: () => this.inputWait.clear(),
       advanceSteers: () => this.steers.advance(),
       notifyIdle: (promptsDone) => this.notifyIdle(promptsDone)
     })
@@ -106,7 +111,13 @@ export class AcpStructuredTurns {
       }
     )
     if (deps.dialect?.inputWait) {
-      deps.lane.translator.beforeUpdate = (update) => this.inputWait.observe(update)
+      const { dialect } = deps
+      deps.lane.translator.beforeUpdate = (update) => {
+        this.inputWait.observe(update)
+        if (update !== undefined && isAcpSubstantiveUpdate(update, dialect)) {
+          this.flight.confirmJoinedInput()
+        }
+      }
     }
     if (deps.dialect?.promptSteers) {
       deps.lane.translator.beforeUpdate = (update) => this.flight.observe(update, false)
@@ -126,14 +137,17 @@ export class AcpStructuredTurns {
   }
 
   capturePendingSend(clientMessageId: string): () => boolean {
-    const { active, steering } = this.flight
+    const { active, joined, steering } = this.flight
     const entry =
       active?.send.clientMessageId === clientMessageId
         ? active
-        : steering.find((steer) => steer.send.clientMessageId === clientMessageId)
+        : (joined.find((steer) => steer.send.clientMessageId === clientMessageId) ??
+          steering.find((steer) => steer.send.clientMessageId === clientMessageId))
     return () =>
       entry !== undefined &&
-      (this.flight.active === entry || this.flight.waiting.has(entry)) &&
+      (this.flight.active === entry ||
+        this.flight.joined.includes(entry) ||
+        this.flight.waiting.has(entry)) &&
       !this.ended
   }
 
@@ -211,9 +225,9 @@ export class AcpStructuredTurns {
       this.deps.lane.translator.agentTurnCalls() !== null
     )
   }
-  /** The prompt only waits for input, so mail may end it; other messages keep their place. */
-  get takesMailNow(): boolean {
-    return this.inputWait.waiting && this.acceptsRequests && !this.holdsSteers()
+  /** The prompt only waits for input, so eligible mail may resume it; other messages keep their place. */
+  get takesMailNow(): AcpInputWaitPolicy | false {
+    return this.acceptsRequests && !this.holdsSteers() ? this.inputWait.policy : false
   }
   /** Queue-boundary state for queued follow-ups while `session/prompt` waits on background work or
    *  the agent runs rounds of its own. */
@@ -356,7 +370,11 @@ export class AcpStructuredTurns {
     this.compaction.abort()
     this.flight.cancelPromoted = null
     this.steers.end(reason, this.steerCancel.end())
-    const inFlight = { active: this.flight.active, steering: this.flight.waiting.take(), steerStop }
+    const inFlight = {
+      active: this.flight.active,
+      steering: [...this.flight.joined, ...this.flight.waiting.take()],
+      steerStop
+    }
     this.flight.active = null
     this.flight.joined = []
     this.stopAt = null
