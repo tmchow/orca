@@ -55,6 +55,7 @@ export default function ProjectGroupHeader({
   const band = (
     <button
       type="button"
+      aria-expanded={expanded}
       onClick={onToggle}
       className={cn(
         'flex items-center border-b border-border/50 bg-muted/40 px-3 py-1.5 text-left text-xs',
