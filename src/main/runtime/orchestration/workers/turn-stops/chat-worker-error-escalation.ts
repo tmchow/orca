@@ -235,6 +235,14 @@ export async function escalateChatWorkerError(
       ) {
         continue
       }
+      // A worker-start still waiting on this send settles and reports the failure itself.
+      if (
+        request.kind === 'refused-send' &&
+        db.workerDispatches.getWorkerDispatch(dispatch.id)?.state === 'starting' &&
+        !(restart && startedEarlier(dispatch.id))
+      ) {
+        continue
+      }
       if (
         ended &&
         restart &&

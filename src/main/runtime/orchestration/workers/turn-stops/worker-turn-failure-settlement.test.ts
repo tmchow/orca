@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { agentSessionFailureFact } from '#shared/agent-session/failures/agent-session-failure'
+import {
+  agentSessionFailureFact,
+  providerDiagnostic
+} from '#shared/agent-session/failures/agent-session-failure'
 import { agentSessionFailureWords } from '#shared/agent-session/failures/agent-session-failure-words'
 import { testOrcaSessionId } from '#shared/agent-session/identity/orca-session-address-test-fixture'
 import { AGENT_JOURNAL_THREAD_SCOPE } from '#shared/agent-session/journal/agent-session-journal-types'
@@ -22,6 +25,7 @@ import {
   type QueuedMessageTestRig
 } from '../../../../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig.test-fixture'
 import type { StructuredAgentSessionRequestFailure } from '../../../../native-chat/agent-session-wire/observations/structured-agent-session-request-failures'
+import { AgentSessionStartFailure } from '../../../../native-chat/agent-session-wire/startup/structured-agent-session-start-failure'
 import { OrchestrationDb } from '../../db/orchestration-db'
 import { readWorkerPresence } from '../../db/worker-presence/worker-presence-store'
 import {
@@ -35,6 +39,7 @@ import {
   structuredWorkerProcessIncarnation
 } from '../../terminal-authority/structured-sessions/structured-worker-identity'
 import { escalateChatWorkerError } from './chat-worker-error-escalation'
+import { reportFailedWorkerStart } from './failed-worker-start-report'
 import { observeWorker } from './worker-presence-report'
 import {
   endsWorkerAttempt,
@@ -339,7 +344,13 @@ describe('settleFailedWorkerTurn', () => {
       if (scenario === 'starting') {
         expect(w.cur().status).toBe('pending')
         expect(w.d.workerDispatches.getWorkerDispatch(w.id)?.state).toBe('starting')
-        w.d.workerDispatches.failWorkerStart(w.id, 'dispatch_input', 'Provider startup expired')
+        expect(w.d.runDeliveries.getUnreadRunMailbox(w.run.id, 20, ['escalation'])).toHaveLength(0)
+        const failedWorker = w.d.workerDispatches.failWorkerStart(
+          w.id,
+          'dispatch_input',
+          'Provider startup expired'
+        )
+        reportFailedWorkerStart(w.d, failedWorker, w.deps.notify)
       }
       expect(w.cur()).toMatchObject(
         broken
@@ -350,11 +361,92 @@ describe('settleFailedWorkerTurn', () => {
       )
       expect(w.d.workerDispatches.getWorkerDispatch(w.id)?.state).toBe(failed ? 'failed' : 'ready')
       expect(w.d.tasks.getTask(w.task.id)?.status).toBe(failed ? 'failed' : 'dispatched')
-      expect(w.d.runDeliveries.getUnreadRunMailbox(w.run.id, 20, ['escalation'])).toHaveLength(
-        failed ? 1 : 0
-      )
+      const escalations = w.d.runDeliveries.getUnreadRunMailbox(w.run.id, 20, ['escalation'])
+      expect(escalations).toHaveLength(failed ? 1 : 0)
+      if (scenario === 'starting') {
+        expect(escalations[0]).toMatchObject({
+          from_handle: `dispatch:${w.id}`,
+          subject: "Worker couldn't start"
+        })
+        expect(escalations[0]!.id.startsWith('msg_stop_')).toBe(true)
+        expect(escalations[0]!.body).toContain('Its Dispatch is closed as failed.')
+      }
     }
   )
+
+  it('defers refused-send escalation to an in-flight worker-start on startFailed', async () => {
+    const w = seed(false, 'starting')
+    const failure = deferred<StructuredAgentSessionRequestFailure>()
+    const openGate = deferred<void>()
+    rig = await createQueuedMessageTestRig({
+      sessionId: SESSION,
+      starting: true,
+      restartable: true,
+      onRequestFailure: failure.resolve,
+      wrapAdapter: (scripted) => ({
+        ...scripted,
+        open: async () => {
+          await openGate.promise
+          throw new AgentSessionStartFailure(
+            new Error('antigravity listed no models'),
+            'never',
+            agentSessionFailureFact('startFailed', {
+              detail: providerDiagnostic('Antigravity lost track of its models.', 'person')
+            })
+          )
+        }
+      })
+    })
+    setStructuredAgentSessionHost(rig.host)
+    const from = {
+      kind: 'agent',
+      senders: [],
+      orchestration: { message: 'task', runId: w.run.id, taskId: w.task.id, dispatchId: w.id }
+    } as const
+    const brief = rig.send('review diff', undefined, {
+      internal: true,
+      from,
+      fence: rig.store.requireWritableRecord(SESSION).lease.runtimeFence
+    })
+    expect(await brief.result).toMatchObject({ ok: true })
+    const { sessions } = rig.host.collaboratorsForTests()
+    await eventually(() => expect(sessions.get(SESSION)?.child?.phase).toBe('starting'))
+    openGate.resolve(undefined)
+    const refused = await failure.promise
+    await escalateChatWorkerError(refused, w.deps)
+    expect((await rig.submission(brief.id))?.rejection?.kind).toBe('startFailed')
+    expect(w.cur().status).toBe('pending')
+    expect(w.d.workerDispatches.getWorkerDispatch(w.id)?.state).toBe('starting')
+    expect(w.d.runDeliveries.getUnreadRunMailbox(w.run.id, 20, ['escalation'])).toHaveLength(0)
+
+    // Still escalates if the starting row belonged to an earlier runtime that crashed before settling.
+    await escalateChatWorkerError(refused, w.deps, {
+      runtimeId: 'later-runtime',
+      settledRun: () => null,
+      runLiveness: async () => 'unverifiable',
+      idleNow: () => true
+    })
+    expect(w.d.runDeliveries.getUnreadRunMailbox(w.run.id, 20, ['escalation'])).toHaveLength(1)
+
+    // Clearing that earlier-runtime check, the normal in-flight start emits only its single start-failed report.
+    w.d.db.prepare('DELETE FROM messages').run()
+    w.d.db.prepare('DELETE FROM worker_presence').run()
+    await escalateChatWorkerError(refused, w.deps)
+    const failedWorker = w.d.workerDispatches.failWorkerStart(
+      w.id,
+      'dispatch_input',
+      'Antigravity lost track of its models.'
+    )
+    reportFailedWorkerStart(w.d, failedWorker, w.deps.notify)
+    const escalations = w.d.runDeliveries.getUnreadRunMailbox(w.run.id, 20, ['escalation'])
+    expect(escalations).toHaveLength(1)
+    expect(escalations[0]).toMatchObject({
+      from_handle: `dispatch:${w.id}`,
+      subject: "Worker couldn't start"
+    })
+    expect(escalations[0]!.id.startsWith('msg_stop_')).toBe(true)
+    expect(escalations[0]!.body).toContain('Its Dispatch is closed as failed.')
+  })
 
   it('settles local & paired failures idempotently with dock facts, wake id, and refusal guards', () => {
     expect(endsWorkerAttempt({ kind: 'providerResponseFailed' })).toBe(true)
