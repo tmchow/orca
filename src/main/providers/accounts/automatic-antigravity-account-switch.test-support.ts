@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { setAppEnvironment } from '#shared/app-lifecycle/app-environment'
 import { AGY_HOST_SELECTION } from '../../antigravity/accounts/agy-account-selection'
+import { resetAgyDirectLoginRevisionForTesting } from '../../antigravity/login/agy-direct-login-revision'
 import { automaticAccountSwitchAfter } from '#shared/settings/host-owned-settings'
 import { acpStructuredAgentDefinition } from '../../acp/session/acp-structured-agent-definitions'
 import { ANTIGRAVITY_LAUNCH_SPEC } from '../../antigravity/acp/antigravity-acp-launch-spec'
@@ -66,6 +67,7 @@ beforeEach(async () => {
 afterEach(async () => {
   tracked.length = 0
   AGY_HOST_SELECTION.note({ selectedAccountId: null, accounts: [] })
+  resetAgyDirectLoginRevisionForTesting()
   stopAgyHarnessRateLimits()
   vi.unstubAllEnvs()
   await rm(root, { recursive: true, force: true })

@@ -49,7 +49,7 @@ function directLoginBillingAccountId(
   loginRevision: number,
   bootId: string
 ): string {
-  return loginRevision > 0 ? `${base}${DIRECT_BOOT_MARKER}${bootId}:${loginRevision}` : base
+  return `${base}${DIRECT_BOOT_MARKER}${bootId}:${loginRevision}`
 }
 
 function parseDirectLoginAccountId(
@@ -70,9 +70,9 @@ function parseDirectLoginAccountId(
 }
 
 /** Normalizes a persisted direct-login hit ID from an earlier Orca boot (or pre-fix bare ID) to
- *  the current boot's baseline (`auth:oauth-personal` / `auth:oauth-business`) so a host restart
- *  never falsely releases a valid quota hold, while any subsequent switch in this boot produces a
- *  fresh `:boot:<bootId>:<rev>` ID that cannot collide with prior boots. */
+ *  the current boot's baseline (`<base>:boot:<currentBootId>:0`) so a host restart never falsely
+ *  releases a valid quota hold, while any subsequent switch in this boot produces a fresh
+ *  `:boot:<bootId>:<rev>` ID that cannot collide with prior boots. */
 export function normalizeAntigravityHitAccountId(
   accountId: string,
   currentBootId = agyDirectLoginBootId()
@@ -81,7 +81,9 @@ export function normalizeAntigravityHitAccountId(
   if (!parsed) {
     return accountId
   }
-  return parsed.bootId === currentBootId ? accountId : parsed.base
+  return parsed.bootId === currentBootId
+    ? accountId
+    : directLoginBillingAccountId(parsed.base, 0, currentBootId)
 }
 
 /** Billing/auth identity for an Antigravity launch: distinguishes saved Google accounts, direct

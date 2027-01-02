@@ -3,7 +3,11 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { getDefaultSettings } from '#shared/orca-profiles/constants'
-import { ANTIGRAVITY_AUTH_ACCOUNT_IDS } from '../../antigravity/accounts/agy-usage-limit-accounts'
+import {
+  ANTIGRAVITY_AUTH_ACCOUNT_IDS,
+  antigravityBillingAccountId,
+  normalizeAntigravityHitAccountId
+} from '../../antigravity/accounts/agy-usage-limit-accounts'
 import { AntigravityAccountService } from '../../antigravity/accounts/native-account-service'
 import type {
   AntigravityAccountStore,
@@ -12,9 +16,11 @@ import type {
 import { credential } from '../../antigravity/accounts/native-account-test-fixtures'
 import { parseAntigravityNativeCredential } from '../../antigravity/credentials/native-credential-codec'
 import {
+  agyDirectLoginRevision,
   noteAgyDirectLoginChanged,
   resetAgyDirectLoginRevisionForTesting
 } from '../../antigravity/login/agy-direct-login-revision'
+import { reconcileAgyDirectLoginFromDisk } from '../../antigravity/login/agy-login-store-snapshot'
 import { UNNAMED_LOGIN } from '../../antigravity/login/agy-login-key'
 import { HOST_TEST_NOW as NOW } from '../../native-chat/agent-session-wire/host/testing/structured-agent-session-host-test-data.test-fixture'
 import { switchAntigravityAfterLimit } from './automatic-antigravity-account-switch'
@@ -35,7 +41,7 @@ import type { AutomaticAccountSwitchCut, AutomaticSwitchStop } from './automatic
 async function makeUnselectedCut(
   h: Awaited<ReturnType<typeof createAgyHarness>>,
   id: string,
-  accountId: string = ANTIGRAVITY_AUTH_ACCOUNT_IDS.oauthPersonal
+  accountId: string = antigravityBillingAccountId(undefined, '', true)!
 ): Promise<AutomaticAccountSwitchCut> {
   const cut = await h.makeCut(id, accountId, AGY_MODEL)
   return {
@@ -221,44 +227,131 @@ it.each([
 )
 
 const PERSONAL_FAIL_CLOSED_MODES = new Set(['explicit', 'unmatched', 'ambiguous', 'stale-direct'])
+const RESTART_MODES = new Set(['prior-boot-rev0', 'prior-boot-rev1', 'legacy-bare'])
+const BUSINESS_AUTH = {
+  method: 'oauth-business',
+  gcpProject: 'proj-1',
+  gcpLocation: 'us-central1'
+} as const
+
+function failClosedCutAccountId(mode: string): string {
+  if (PERSONAL_FAIL_CLOSED_MODES.has(mode)) {
+    return antigravityBillingAccountId(undefined, '', true)!
+  }
+  switch (mode) {
+    case 'oauth-business':
+      return antigravityBillingAccountId(BUSINESS_AUTH, '', false)!
+    case 'prior-boot-rev0':
+      return antigravityBillingAccountId(undefined, '', true, 0, 'boot-prev')!
+    case 'prior-boot-rev1':
+      return antigravityBillingAccountId(undefined, '', true, 1, 'boot-prev')!
+    case 'legacy-bare':
+      return ANTIGRAVITY_AUTH_ACCOUNT_IDS.oauthPersonal
+    default:
+      return mode
+  }
+}
 
 it.each([
   ['explicit selection already set', 'explicit'],
   ['unmatched native login', 'unmatched'],
   ['ambiguous saved accounts', 'ambiguous'],
-  ['oauth-business cut', ANTIGRAVITY_AUTH_ACCOUNT_IDS.oauthBusiness],
+  ['oauth-business cut', 'oauth-business'],
   ['gemini-api-key cut', ANTIGRAVITY_AUTH_ACCOUNT_IDS.geminiApiKey],
   ['agent-platform cut', ANTIGRAVITY_AUTH_ACCOUNT_IDS.agentPlatform],
   ['unnamed login cut', UNNAMED_LOGIN],
-  ['stale direct-login revision', 'stale-direct']
+  ['stale direct-login revision', 'stale-direct'],
+  ['prior-boot rev 0 cut after restart on B', 'prior-boot-rev0'],
+  ['prior-boot rev 1 cut after restart on B', 'prior-boot-rev1'],
+  ['legacy bare personal cut after restart on B', 'legacy-bare']
 ] as const)('fails closed with zero native writes for %s', async (_, mode) => {
   resetAgyDirectLoginRevisionForTesting('boot-test')
-  try {
-    const h = await createAgyHarness()
-    h.vault().selectedAccountId = mode === 'explicit' ? 'b' : null
-    if (mode === 'explicit') {
+  const h = await createAgyHarness()
+  h.vault().selectedAccountId = mode === 'explicit' ? 'b' : null
+  if (mode === 'explicit' || RESTART_MODES.has(mode)) {
+    await writeFile(tokenPath(), DESTINATION, { mode: 0o600 })
+    if (RESTART_MODES.has(mode)) {
+      await reconcileAgyDirectLoginFromDisk()
+    }
+  } else if (mode === 'unmatched') {
+    await writeFile(tokenPath(), credential('z', 9), { mode: 0o600 })
+  } else if (mode === 'ambiguous') {
+    h.vault().accounts.push({ ...storedAccount('a', SOURCE), id: 'a-dup' })
+  }
+  const expectedToken = await h.tokenContents()
+  const cut = await makeUnselectedCut(h, `fail-closed-${mode}`, failClosedCutAccountId(mode))
+  if (mode === 'stale-direct') {
+    noteAgyDirectLoginChanged()
+  }
+
+  const result = await h.runSwitch([cut])
+  expect(result).toBeUndefined()
+  expect(h.stops).toEqual(['source_unknown'])
+  expect(h.vault().selectedAccountId).toBe(mode === 'explicit' ? 'b' : null)
+  expect(await h.tokenContents()).toBe(expectedToken)
+})
+
+it.each(['pre-watcher-disk-switch', 'concurrent-revision-bump'] as const)(
+  'aborts same-boot unselected switch without writes on %s',
+  async (mode) => {
+    let vaultReads = 0
+    const h = await createAgyHarness({
+      onVaultRead: () => {
+        vaultReads += 1
+      },
+      ...(mode === 'concurrent-revision-bump'
+        ? {
+            automaticSelection: async () => {
+              noteAgyDirectLoginChanged()
+              return true
+            }
+          }
+        : {})
+    })
+    h.vault().selectedAccountId = null
+    await reconcileAgyDirectLoginFromDisk()
+    const cut = await makeUnselectedCut(h, `same-boot-${mode}`)
+    if (mode === 'pre-watcher-disk-switch') {
       await writeFile(tokenPath(), DESTINATION, { mode: 0o600 })
-    } else if (mode === 'unmatched') {
-      await writeFile(tokenPath(), credential('z', 9), { mode: 0o600 })
-    } else if (mode === 'ambiguous') {
-      h.vault().accounts.push({ ...storedAccount('a', SOURCE), id: 'a-dup' })
     }
     const expectedToken = await h.tokenContents()
-    const cutAccountId = PERSONAL_FAIL_CLOSED_MODES.has(mode)
-      ? ANTIGRAVITY_AUTH_ACCOUNT_IDS.oauthPersonal
-      : mode
-    const cut = await makeUnselectedCut(h, `fail-closed-${mode}`, cutAccountId)
-    if (mode === 'stale-direct') {
-      noteAgyDirectLoginChanged()
-    }
 
     const result = await h.runSwitch([cut])
     expect(result).toBeUndefined()
-    expect(h.stops).toEqual(['source_unknown'])
+    expect(h.stops).toEqual(['person_or_newer_work'])
+    expect(agyDirectLoginRevision()).toBe(1)
+    expect(vaultReads).toBe(2)
+    expect(h.vault().selectedAccountId).toBeNull()
     expect(await h.tokenContents()).toBe(expectedToken)
-  } finally {
-    resetAgyDirectLoginRevisionForTesting()
   }
+)
+
+it('normalizes prior-boot and legacy direct-login IDs to current boot rev 0', () => {
+  resetAgyDirectLoginRevisionForTesting('boot-2')
+  const personal0 = antigravityBillingAccountId(undefined, '', true)!
+  const business0 = antigravityBillingAccountId(BUSINESS_AUTH, '', false)!
+  expect([personal0, business0]).toEqual([
+    'auth:oauth-personal:boot:boot-2:0',
+    'auth:oauth-business:boot:boot-2:0'
+  ])
+  expect(
+    [
+      antigravityBillingAccountId(undefined, '', true, 0, 'boot-1')!,
+      antigravityBillingAccountId(undefined, '', true, 1, 'boot-1')!,
+      ANTIGRAVITY_AUTH_ACCOUNT_IDS.oauthPersonal
+    ].map((id) => normalizeAntigravityHitAccountId(id))
+  ).toEqual([personal0, personal0, personal0])
+  expect(
+    [
+      antigravityBillingAccountId(BUSINESS_AUTH, '', false, 0, 'boot-1')!,
+      antigravityBillingAccountId(BUSINESS_AUTH, '', false, 1, 'boot-1')!,
+      ANTIGRAVITY_AUTH_ACCOUNT_IDS.oauthBusiness
+    ].map((id) => normalizeAntigravityHitAccountId(id))
+  ).toEqual([business0, business0, business0])
+
+  noteAgyDirectLoginChanged()
+  expect(normalizeAntigravityHitAccountId(personal0)).toBe(personal0)
+  expect(antigravityBillingAccountId(undefined, '', true)).not.toBe(personal0)
 })
 
 it('resolves a macOS in-place refreshed keychain login prompt-free and fails closed when unread', async () => {

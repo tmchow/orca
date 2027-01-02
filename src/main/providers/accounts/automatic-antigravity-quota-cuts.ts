@@ -25,10 +25,7 @@ import {
   pickAutomaticSwitchSkipReason,
   type AutomaticAccountSwitchSkipReason
 } from './automatic-switch-reason'
-import {
-  antigravityBillingAccountId,
-  normalizeAntigravityHitAccountId
-} from '../../antigravity/accounts/agy-usage-limit-accounts'
+import { antigravityBillingAccountId } from '../../antigravity/accounts/agy-usage-limit-accounts'
 import { isUnnamedAgyLogin } from '../../antigravity/login/agy-login-key'
 import { savedChatAuthIsPersonal } from '../../antigravity/chat/antigravity-chat-route'
 import { antigravitySignInHoldsNativeLogin } from '../../antigravity/chat/antigravity-chat-sign-in'
@@ -73,7 +70,7 @@ function isUnselectedPersonalAgyCut(
     return false
   }
   const expected = antigravityBillingAccountId(settings.antigravityChatAuth, '', true)
-  return expected !== undefined && normalizeAntigravityHitAccountId(launch.accountId) === expected
+  return expected !== undefined && launch.accountId === expected
 }
 
 export function readAgySwitchCuts(

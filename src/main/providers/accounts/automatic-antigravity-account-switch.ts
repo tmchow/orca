@@ -20,6 +20,8 @@ import {
   type AntigravityUsageReadDeps
 } from '../../antigravity/accounts/native-account-usage-reading'
 import { reconcilePendingAntigravitySelection } from '../../antigravity/credentials/native-account-selection-commit'
+import { agyDirectLoginRevision } from '../../antigravity/login/agy-direct-login-revision'
+import { reconcileAgyDirectLoginFromDisk } from '../../antigravity/login/agy-login-store-snapshot'
 import { credentialFileExists } from '../../credentials/credential-file-io'
 import { sameAccountHome } from '../../native-chat/agent-session-wire/recovery/structured-agent-session-usage-limit-relaunch'
 import { STALE_THRESHOLD_MS } from '../../rate-limits/service/service-types'
@@ -167,6 +169,30 @@ const resolveAgyEntrySource = (
         ? selected
         : entry.source
 
+async function verifyUnselectedAgyDirectLogin(
+  hasUnselected: boolean,
+  bound: <T>(p: Promise<T>) => Promise<T | undefined>,
+  stillValid: () => boolean,
+  stop: HostAutomaticAccountSwitchRequest['stop']
+): Promise<boolean> {
+  if (!hasUnselected) {
+    return true
+  }
+  const reconciled = await bound(reconcileAgyDirectLoginFromDisk())
+  if (!reconciled) {
+    return false
+  }
+  if ([...reconciled.snapshots.values()].some((s) => s.pending)) {
+    stop?.('could-not-check')
+    return false
+  }
+  if (!stillValid()) {
+    stop?.('person_or_newer_work')
+    return false
+  }
+  return true
+}
+
 export async function switchAntigravityAfterLimit(
   input: HostAutomaticAccountSwitchRequest,
   deps: {
@@ -194,6 +220,7 @@ export async function switchAntigravityAfterLimit(
     // A preceding selection may have rolled back its tentative cooldowns while this cut waited.
     let settings = deps.settings()
     const now = deps.now()
+    const directLoginRev = agyDirectLoginRevision()
     const eligibleCuts = await filterUnselectedAgyCuts(
       quotaCuts
         .readAgySwitchCuts(input, settings, now)
@@ -203,8 +230,10 @@ export async function switchAntigravityAfterLimit(
     if (!eligibleCuts.length) {
       return input.stop?.('person_or_newer_work')
     }
+    const hasUnselected = eligibleCuts.some((e) => e.unselected)
     const sameSettings = (latest = deps.settings()) =>
       !antigravitySignInHoldsNativeLogin() &&
+      (!hasUnselected || agyDirectLoginRevision() === directLoginRev) &&
       sameAutomaticSwitchSettings('antigravity', settings, latest) &&
       latest.antigravityChatAuth === settings.antigravityChatAuth &&
       latest.nativeChatInheritShellEnvironment === settings.nativeChatInheritShellEnvironment &&
@@ -227,6 +256,9 @@ export async function switchAntigravityAfterLimit(
       boundedSwitchAwait(p, deadlineAt, deps.now).catch((e: unknown) =>
         e === SWITCH_BOUNDED_TIMEOUT ? input.stop?.('timeout') : Promise.reject(e)
       )
+    if (!(await verifyUnselectedAgyDirectLogin(hasUnselected, bound, stillValid, input.stop))) {
+      return run.settle(undefined)
+    }
     const snapshotResult = await bound(
       service.runPromptFreeUsageOp((usageDeps) =>
         readAgySwitchSnapshot(usageDeps, readPausedAccountIds(settings, 'antigravity'), now)
