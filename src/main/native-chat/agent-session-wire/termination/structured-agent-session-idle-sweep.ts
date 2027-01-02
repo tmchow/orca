@@ -95,6 +95,7 @@ export class StructuredAgentSessionIdleSweep {
   private timer: ReturnType<typeof setInterval> | null = null
   private running = false
   private readonly confirming = new Map<'sweep', Promise<void>>()
+  private readonly deferredRelease = new WeakSet<RunningChild>()
 
   constructor(private readonly deps: StructuredAgentSessionIdleSweepDeps) {}
 
@@ -147,13 +148,22 @@ export class StructuredAgentSessionIdleSweep {
     }
   }
 
-  /** Stop now what a sweep past the window would, for a finished unviewed run even when idle stop
-   *  is Never or a schedule is pending. `anyway` also stops a viewed chat's idle agent, e.g. after
-   *  an account switch. */
+  /** Stop now what a sweep past the window would, for a finished unviewed run even under Never
+   *  (unless a due-soon schedule is pending under Never, in which case later idle ticks reap it
+   *  once settled while still unviewed). `anyway` also stops viewed or schedule-awaiting idle
+   *  agents, e.g. after a pause or account switch. */
   async release(sessionId: string, anyway = false, onlyAccountKey?: string): Promise<void> {
     const window = (): 0 | null => (anyway ? 0 : this.releaseWindow(sessionId))
     if (!this.deps.isDisposed() && window() === 0) {
-      await this.sweepSession(sessionId, 0, window, onlyAccountKey)
+      await this.sweepSession(sessionId, 0, window, onlyAccountKey, anyway)
+    }
+  }
+
+  /** A viewer opened the chat, so a deferred Never release yields to the normal idle window. */
+  clearDeferredRelease(sessionId: string): void {
+    const child = this.deps.sessions.get(sessionId)?.child
+    if (child) {
+      this.deferredRelease.delete(child)
     }
   }
 
@@ -221,7 +231,8 @@ export class StructuredAgentSessionIdleSweep {
     sessionId: string,
     agentIdleMs: number | null,
     release?: () => 0 | null,
-    onlyAccountKey?: string
+    onlyAccountKey?: string,
+    forced = false
   ): Promise<void> {
     const check = (child: RunningChild | null) =>
       this.tickUnderSerialize(
@@ -229,7 +240,8 @@ export class StructuredAgentSessionIdleSweep {
         release ? release() : child ? this.idleWindow() : agentIdleMs,
         child,
         !!release,
-        onlyAccountKey
+        onlyAccountKey,
+        forced
       )
     const unconfirmed = await this.deps.serialize(sessionId, () => check(null))
     if (!unconfirmed || this.deps.isDisposed()) {
@@ -263,7 +275,8 @@ export class StructuredAgentSessionIdleSweep {
     agentIdleMs: number | null,
     confirmed: RunningChild | null,
     releasing = false,
-    onlyAccountKey?: string
+    onlyAccountKey?: string,
+    forced = false
   ): Promise<RunningChild | null> {
     const session = this.deps.sessions.get(sessionId)
     if (!session || this.deps.isDisposed()) {
@@ -310,8 +323,7 @@ export class StructuredAgentSessionIdleSweep {
       this.deps.sessions.touch(sessionId)
       return null
     }
-    // Never only keeps agents running; a handle with no agent still retires on the default window.
-    const idleMs = agentIdleMs ?? (session.child ? null : STRUCTURED_AGENT_SESSION_IDLE_MS)
+    const idleMs = this.resolveIdleMs(sessionId, session, agentIdleMs, releasing)
     if (idleMs === null) {
       return null
     }
@@ -329,7 +341,7 @@ export class StructuredAgentSessionIdleSweep {
         await this.deps.stopStartingAgent(sessionId)
         return null
       }
-      if (!releasing && this.deps.awaitsSchedule?.(sessionId, this.deps.now())) {
+      if (this.holdForSchedule(sessionId, session.child, releasing, forced)) {
         return null
       }
       if (session.child !== confirmed) {
@@ -344,6 +356,41 @@ export class StructuredAgentSessionIdleSweep {
     }
     await this.deps.closeConversation(sessionId)
     return null
+  }
+
+  private resolveIdleMs(
+    sessionId: string,
+    session: StructuredAgentSessionHostSession,
+    agentIdleMs: number | null,
+    releasing: boolean
+  ): number | null {
+    // Never keeps normal agents running; deferred unviewed runs retire once their schedule settles.
+    return (
+      agentIdleMs ??
+      (!session.child
+        ? STRUCTURED_AGENT_SESSION_IDLE_MS
+        : !releasing && this.deferredRelease.has(session.child) && !this.deps.viewed?.(sessionId)
+          ? 0
+          : null)
+    )
+  }
+
+  private holdForSchedule(
+    sessionId: string,
+    child: RunningChild,
+    releasing: boolean,
+    forced: boolean
+  ): boolean {
+    if (
+      (!releasing || (!forced && this.idleWindow() === null)) &&
+      this.deps.awaitsSchedule?.(sessionId, this.deps.now())
+    ) {
+      if (releasing && !this.deps.viewed?.(sessionId)) {
+        this.deferredRelease.add(child)
+      }
+      return true
+    }
+    return false
   }
 
   /** A failed turn's stop would read as a crash, so its worker keeps its agent.

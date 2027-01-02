@@ -417,7 +417,11 @@ export class StructuredAgentSessionHost {
 
   observeJournalPublications = this.clientDelivery.observeJournalPublications
 
-  subscribe: Background['subscribe'] = (i) => this.reads.subscribe(i, this.background)
+  subscribe: Background['subscribe'] = async (i) => {
+    const unsubscribe = await this.reads.subscribe(i, this.background)
+    this.lifetime.idleSweep.clearDeferredRelease(i.sessionId)
+    return unsubscribe
+  }
 
   publishWorkChanged: (sessionId: string) => void = this.clientDelivery.publishGenerationEnded
   publishBackgroundTasks = (sessionId: string): void => this.background.publish(sessionId)
