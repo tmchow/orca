@@ -222,6 +222,7 @@ function SearchBar({
   return (
     <MotionView
       ref={barRef}
+      pointerEvents="box-none"
       style={[styles.bar, inSheet && styles.barInSheet, { paddingBottom: restingPadding }, follow]}
       onLayout={(event) => {
         // A screen left behind lays out at 0; its list keeps the room, or Back would find it scrolled.
@@ -255,9 +256,10 @@ function SearchBar({
             </Defs>
             <Rect width="100%" height={BOTTOM_SEARCH_BAR_FADE} fill={`url(#${fadeId})`} />
           </Svg>
-          <View style={[styles.scrimSolid, { backgroundColor: fadeColor }]} />
         </View>
       )}
+      {/* Takes touches, so only the rows showing through the fade can be tapped. */}
+      <View style={[styles.scrimSolid, { backgroundColor: fadeColor }]} />
       <View
         style={[
           styles.row,
@@ -417,8 +419,8 @@ const stylesSheet = themedStyleSheet((colors, scheme) => ({
   },
   // Overlap 1pt into the gradient's opaque edge to avoid fractional-DPI seams on native Android.
   scrimSolid: {
-    flex: 1,
-    marginTop: -1
+    ...StyleSheet.absoluteFill,
+    top: BOTTOM_SEARCH_BAR_FADE - 1
   },
   barInSheet: { paddingHorizontal: 0 },
   row: {
