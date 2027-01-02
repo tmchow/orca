@@ -428,6 +428,7 @@ export function AutomationDetail({
       </div>
 
       <AutomationDetailHealth
+        migrationLabel={on && needsMigration ? statusLabel : undefined}
         automation={automation}
         runs={runs}
         runsUnavailable={Boolean(runsNotice)}

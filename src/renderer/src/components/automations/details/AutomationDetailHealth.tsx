@@ -87,6 +87,7 @@ export function AutomationDetailHealth({
   latestRun,
   now,
   pausedBot,
+  migrationLabel,
   runsUnavailable = false,
   onOpenRun
 }: {
@@ -97,6 +98,7 @@ export function AutomationDetailHealth({
   latestRun: AutomationRun | undefined
   now: number
   pausedBot?: string
+  migrationLabel?: string
   onOpenRun?: (run: AutomationRun) => void
 }): React.JSX.Element {
   const t = useTranslate()
@@ -118,7 +120,9 @@ export function AutomationDetailHealth({
         ? `${lastRunRelative} · ${lastRunWhen}`
         : lastRunWhen
 
-  const nextRun = automationNextRunDisplay(automation, now, t, intlLocale, pausedBot)
+  const nextRun = migrationLabel
+    ? { label: migrationLabel, scheduledAt: null }
+    : automationNextRunDisplay(automation, now, t, intlLocale, pausedBot)
   const nextRunDetail = nextRun.scheduledAt
     ? formatAutomationDateTime(nextRun.scheduledAt, t, intlLocale)
     : null
