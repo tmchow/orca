@@ -20,6 +20,44 @@ import { errorMessage } from '#shared/errors/error-message'
 import { useTranslate } from '@/i18n/use-translate'
 import type { ChecksPanelGroups } from '../panel/panel-groups'
 
+/** The PR whose threads the agent's answers resolve; undefined when the review is not on GitHub or names none. */
+function githubCommentResolveTarget({
+  activeReview,
+  pr,
+  prNumber,
+  repo,
+  ownerHostId
+}: Pick<ChecksPanelGroups['review'], 'pr' | 'prNumber'> & {
+  activeReview: NonNullable<ChecksPanelGroups['review']['activeReview']>
+  repo: NonNullable<ChecksPanelGroups['workspace']['repo']>
+  ownerHostId: string
+}): PendingPRCommentAiAckGithubResolveTarget | undefined {
+  if (activeReview.provider !== 'github') {
+    return undefined
+  }
+  if (prNumber && pr?.prRepo) {
+    return { repoPath: repo.path, repoId: repo.id, ownerHostId, prNumber, prRepo: pr.prRepo }
+  }
+  // Why: pr.prRepo can be missing while comments are still visible; fall back to the PR URL.
+  const link = parseGitHubIssueOrPRLink(activeReview.url || pr?.url || '')
+  if (link?.type === 'pr') {
+    return {
+      repoPath: repo.path,
+      repoId: repo.id,
+      ownerHostId,
+      prNumber: link.number,
+      prRepo: {
+        owner: link.slug.owner,
+        repo: link.slug.repo,
+        host: link.slug.host
+      }
+    }
+  }
+  // Why: resolving needs no prRepo, so a degraded PR entry that only yields a number must
+  // still resolve instead of failing every selected thread.
+  return prNumber ? { repoPath: repo.path, repoId: repo.id, prNumber, ownerHostId } : undefined
+}
+
 export function useChecksPanelAiQueue({
   workspace,
   readTracking,
@@ -176,50 +214,13 @@ export function useChecksPanelAiQueue({
       toast.error(errorMessage(err))
       return
     }
-    // Why: pr.prRepo can be missing while comments are still visible; fall back to the PR URL.
-    const githubTargetFromPr =
-      activeReview.provider === 'github' && prNumber && pr?.prRepo
-        ? {
-            repoPath: repo.path,
-            repoId: repo.id,
-            ownerHostId,
-            prNumber,
-            prRepo: pr.prRepo
-          }
-        : undefined
-    const githubTargetFromUrl = ((): PendingPRCommentAiAckGithubResolveTarget | undefined => {
-      if (activeReview.provider !== 'github' || githubTargetFromPr) {
-        return undefined
-      }
-      const link = parseGitHubIssueOrPRLink(activeReview.url || pr?.url || '')
-      if (!link || link.type !== 'pr') {
-        return undefined
-      }
-      return {
-        repoPath: repo.path,
-        repoId: repo.id,
-        ownerHostId,
-        prNumber: link.number,
-        prRepo: {
-          owner: link.slug.owner,
-          repo: link.slug.repo,
-          host: link.slug.host
-        }
-      }
-    })()
-    // Why: resolving needs no prRepo, so a degraded PR entry that only yields a number must
-    // still resolve instead of failing every selected thread.
-    const githubResolveTarget =
-      githubTargetFromPr ??
-      githubTargetFromUrl ??
-      (activeReview.provider === 'github' && prNumber
-        ? {
-            repoPath: repo.path,
-            repoId: repo.id,
-            prNumber,
-            ownerHostId
-          }
-        : undefined)
+    const githubResolveTarget = githubCommentResolveTarget({
+      activeReview,
+      pr,
+      prNumber,
+      repo,
+      ownerHostId
+    })
     // Why: the ack resolves against this MR after delivery, so pin the iid now — the panel
     // may already be showing a different review by then.
     const gitlabTarget =
