@@ -1,11 +1,16 @@
 import { useSyncExternalStore } from 'react'
+import {
+  applyBrowserPasswordSavePromptDraft,
+  applyBrowserPasswordSavePromptRefresh,
+  type BrowserPasswordSavePromptState
+} from '#shared/browser/passwords/browser-password-save-target'
 import type {
   BrowserPasswordFieldFocusEvent,
   BrowserPasswordSavePrompt
 } from '#shared/browser/passwords/browser-passwords-types'
 
 type PageState = {
-  savePrompt: BrowserPasswordSavePrompt | null
+  savePrompt: BrowserPasswordSavePromptState | null
   focusedField: BrowserPasswordFieldFocusEvent | null
   /** `performance.now()` when the focused field's list was first offered. */
   focusedFieldShownAt: number
@@ -18,8 +23,12 @@ const EMPTY_PAGE_STATE: PageState = {
 }
 
 const pages = new Map<string, PageState>()
+const refreshGuardTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const listeners = new Set<() => void>()
 let installed = false
+
+// Chrome ignores clicks on its fill popup for this long after it appears, against clickjacking.
+const FILL_CLICK_GUARD_MS = 500
 
 function update(browserPageId: string, patch: Partial<PageState>): void {
   const next = { ...(pages.get(browserPageId) ?? EMPTY_PAGE_STATE), ...patch }
@@ -33,6 +42,53 @@ function update(browserPageId: string, patch: Partial<PageState>): void {
   }
 }
 
+function clearRefreshGuardTimer(browserPageId: string): void {
+  const timer = refreshGuardTimers.get(browserPageId)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    refreshGuardTimers.delete(browserPageId)
+  }
+}
+
+function scheduleRefreshGuardClear(
+  browserPageId: string,
+  promptId: string,
+  guardUntil: number
+): void {
+  clearRefreshGuardTimer(browserPageId)
+  const delay = Math.max(0, Math.ceil(guardUntil - performance.now()))
+  const timer = setTimeout(() => {
+    refreshGuardTimers.delete(browserPageId)
+    const current = pages.get(browserPageId)?.savePrompt
+    if (
+      current &&
+      current.prompt.promptId === promptId &&
+      current.refreshGuardUntil === guardUntil
+    ) {
+      update(browserPageId, {
+        savePrompt: { ...current, refreshGuardUntil: 0 }
+      })
+    }
+  }, delay)
+  refreshGuardTimers.set(browserPageId, timer)
+}
+
+function receiveSavePrompt(prompt: BrowserPasswordSavePrompt): void {
+  const current = pages.get(prompt.browserPageId)?.savePrompt ?? null
+  const { state, guardAction } = applyBrowserPasswordSavePromptRefresh(
+    current,
+    prompt,
+    performance.now(),
+    FILL_CLICK_GUARD_MS
+  )
+  if (guardAction === 'clear') {
+    clearRefreshGuardTimer(prompt.browserPageId)
+  } else if (guardAction === 'arm') {
+    scheduleRefreshGuardClear(prompt.browserPageId, prompt.promptId, state.refreshGuardUntil)
+  }
+  update(prompt.browserPageId, { savePrompt: state })
+}
+
 // Why one app-wide subscription: a save offer must not be lost while its pane is between mounts.
 function install(): void {
   if (installed || !window.api?.browserPasswords) {
@@ -41,12 +97,14 @@ function install(): void {
   installed = true
   const api = window.api.browserPasswords
   api.onSavePrompt((prompt) => {
-    update(prompt.browserPageId, { savePrompt: prompt })
+    receiveSavePrompt(prompt)
   })
   api.onSavePromptClosed(({ promptId }) => {
     for (const [browserPageId, state] of pages) {
-      if (state.savePrompt?.promptId === promptId) {
+      if (state.savePrompt?.prompt.promptId === promptId) {
+        clearRefreshGuardTimer(browserPageId)
         update(browserPageId, { savePrompt: null })
+        break
       }
     }
   })
@@ -81,15 +139,30 @@ export function clearBrowserPasswordFocusedField(browserPageId: string): void {
   update(browserPageId, { focusedField: null })
 }
 
-export function clearBrowserPasswordSavePrompt(browserPageId: string, promptId?: string): void {
-  if (promptId && pages.get(browserPageId)?.savePrompt?.promptId !== promptId) {
+export function updateBrowserPasswordSavePromptDraft(
+  browserPageId: string,
+  promptId: string,
+  nextValue: string
+): void {
+  const current = pages.get(browserPageId)?.savePrompt
+  if (!current || current.prompt.promptId !== promptId) {
     return
   }
-  update(browserPageId, { savePrompt: null })
+  const next = applyBrowserPasswordSavePromptDraft(current, nextValue)
+  if (next === current) {
+    return
+  }
+  clearRefreshGuardTimer(browserPageId)
+  update(browserPageId, { savePrompt: next })
 }
 
-// Chrome ignores clicks on its fill popup for this long after it appears, against clickjacking.
-export const FILL_CLICK_GUARD_MS = 500
+export function clearBrowserPasswordSavePrompt(browserPageId: string, promptId?: string): void {
+  if (promptId && pages.get(browserPageId)?.savePrompt?.prompt.promptId !== promptId) {
+    return
+  }
+  clearRefreshGuardTimer(browserPageId)
+  update(browserPageId, { savePrompt: null })
+}
 
 export function isBrowserPasswordFillClickAllowed(shownAt: number): boolean {
   return performance.now() - shownAt >= FILL_CLICK_GUARD_MS

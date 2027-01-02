@@ -3,10 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  createBrowserPasswordSaveDraft,
-  isSameBrowserPasswordSaveTarget,
-  resolveBrowserPasswordSaveDraftUsername,
-  resolveBrowserPasswordSaveTarget
+  applyBrowserPasswordSavePromptDraft,
+  applyBrowserPasswordSavePromptRefresh
 } from '#shared/browser/passwords/browser-password-save-target'
 import type { BrowserPasswordSavePrompt } from '#shared/browser/passwords/browser-passwords-types'
 import { removeTreeSync } from '#shared/file-write/windows-transient-lock-removal'
@@ -507,13 +505,32 @@ describe('browser password save prompts with inferred usernames', () => {
       return prompt!
     }
 
-    // STA-44869 (case 2): deleting alice (entry A) and recreating alice (entry B) must reject an in-flight Update for entry A.
+    // STA-44869 (case 2) + STA-44907: deleting alice (entry A) and recreating alice (entry B) must reject an in-flight Update for entry A and retain replacement notice + cooldown across refreshes.
     const aliceA = store.add({ origin: 'https://example.com', username: 'alice', password: 'pw-a' })
     const aliceAId = aliceA.ok ? aliceA.value.entry.id : ''
     const lockedPromptId = offerLogin({ username: 'alice', password: 'pw-old-prompt' })
-    expect(latestPromptFor(lockedPromptId).targetEntryId).toBe(aliceAId)
+    const initialLocked = latestPromptFor(lockedPromptId)
+    expect(initialLocked.targetEntryId).toBe(aliceAId)
+
+    let lockedState = applyBrowserPasswordSavePromptRefresh(null, initialLocked, 1000, 500).state
+    expect(lockedState.target).toEqual({ mode: 'update', entryId: aliceAId, username: 'alice' })
+    expect(lockedState.targetSwappedNotice).toBe(false)
+    expect(lockedState.refreshGuardUntil).toBe(0)
 
     expect(store.remove(aliceAId).ok).toBe(true)
+    const afterDelete = applyBrowserPasswordSavePromptRefresh(
+      lockedState,
+      latestPromptFor(lockedPromptId),
+      1100,
+      500
+    )
+    expect(afterDelete.guardAction).toBe('arm')
+    expect(afterDelete.state.target).toEqual({ mode: 'save', entryId: null, username: 'alice' })
+    expect(afterDelete.state.baselineUpdateEntryId).toBe(aliceAId)
+    expect(afterDelete.state.targetSwappedNotice).toBe(false)
+    expect(afterDelete.state.refreshGuardUntil).toBe(1600)
+    lockedState = afterDelete.state
+
     const aliceB = store.add({ origin: 'https://example.com', username: 'alice', password: 'pw-b' })
     const aliceBId = aliceB.ok ? aliceB.value.entry.id : ''
     expect(aliceBId).not.toBe(aliceAId)
@@ -529,34 +546,56 @@ describe('browser password save prompts with inferred usernames', () => {
     ).toEqual({ ok: false, reason: 'stale' })
     expect(store.getPassword(aliceBId)).toEqual({ ok: true, value: 'pw-b' })
 
-    const refreshedLocked = latestPromptFor(lockedPromptId)
-    const refreshedTarget = resolveBrowserPasswordSaveTarget(
-      refreshedLocked,
-      createBrowserPasswordSaveDraft(refreshedLocked)
+    const afterRecreate = applyBrowserPasswordSavePromptRefresh(
+      lockedState,
+      latestPromptFor(lockedPromptId),
+      1200,
+      500
     )
-    expect(refreshedTarget).toEqual({ mode: 'update', entryId: aliceBId, username: 'alice' })
+    expect(afterRecreate.guardAction).toBe('arm')
+    expect(afterRecreate.state.target).toEqual({
+      mode: 'update',
+      entryId: aliceBId,
+      username: 'alice'
+    })
+    expect(afterRecreate.state.targetSwappedNotice).toBe(true)
+    expect(afterRecreate.state.refreshGuardUntil).toBe(1700)
+    lockedState = afterRecreate.state
+
+    // An unrelated login added afterward must keep the replacement warning and not reset cooldown.
+    const dave = store.add({ origin: 'https://example.com', username: 'dave', password: 'pw-d' })
+    expect(dave.ok).toBe(true)
+    const afterUnrelated = applyBrowserPasswordSavePromptRefresh(
+      lockedState,
+      latestPromptFor(lockedPromptId),
+      1300,
+      500
+    )
+    expect(afterUnrelated.guardAction).toBe('keep')
+    expect(afterUnrelated.state.targetSwappedNotice).toBe(true)
+    expect(afterUnrelated.state.refreshGuardUntil).toBe(1700)
+
     expect(
       respondToBrowserPasswordSavePrompt({
         promptId: lockedPromptId,
         action: 'save',
-        username: refreshedTarget.username,
+        username: afterRecreate.state.target.username,
         expectedMode: 'update',
         expectedEntryId: aliceBId
       })
     ).toEqual({ ok: true })
     expect(store.getPassword(aliceBId)).toEqual({ ok: true, value: 'pw-old-prompt' })
 
-    // STA-44869 (case 1): importing a spaced sibling ("bob ") while a draft ("bob ") already resolved to "bob" must not silently switch targets.
+    // STA-44869 (case 1): importing a spaced sibling ("bob ") while a draft ("bob ") already resolved to "bob" must not silently switch targets or trigger a cooldown.
     const bob = store.add({ origin: 'https://example.com', username: 'bob', password: 'pw-bob' })
     const bobId = bob.ok ? bob.value.entry.id : ''
     const editablePromptId = offerLogin({ username: 'carol', password: 'pw-for-bob' })
     const initialEditable = latestPromptFor(editablePromptId)
-    const draft = {
-      value: 'bob ',
-      resolvedUsername: resolveBrowserPasswordSaveDraftUsername('bob ', initialEditable)
-    }
-    const targetBeforeImport = resolveBrowserPasswordSaveTarget(initialEditable, draft)
-    expect(targetBeforeImport).toEqual({ mode: 'update', entryId: bobId, username: 'bob' })
+    const editableState = applyBrowserPasswordSavePromptDraft(
+      applyBrowserPasswordSavePromptRefresh(null, initialEditable, 2000, 500).state,
+      'bob '
+    )
+    expect(editableState.target).toEqual({ mode: 'update', entryId: bobId, username: 'bob' })
 
     const bobSpaced = store.add({
       origin: 'https://example.com',
@@ -564,16 +603,26 @@ describe('browser password save prompts with inferred usernames', () => {
       password: 'pw-bob-spaced'
     })
     const bobSpacedId = bobSpaced.ok ? bobSpaced.value.entry.id : ''
-    const refreshedAfterImport = latestPromptFor(editablePromptId)
-    const targetAfterImport = resolveBrowserPasswordSaveTarget(refreshedAfterImport, draft)
-    expect(targetAfterImport).toEqual({ mode: 'update', entryId: bobId, username: 'bob' })
-    expect(isSameBrowserPasswordSaveTarget(targetBeforeImport, targetAfterImport)).toBe(true)
+    const refreshedAfterImport = applyBrowserPasswordSavePromptRefresh(
+      editableState,
+      latestPromptFor(editablePromptId),
+      2100,
+      500
+    )
+    expect(refreshedAfterImport.guardAction).toBe('keep')
+    expect(refreshedAfterImport.state.target).toEqual({
+      mode: 'update',
+      entryId: bobId,
+      username: 'bob'
+    })
+    expect(refreshedAfterImport.state.targetSwappedNotice).toBe(false)
+    expect(refreshedAfterImport.state.refreshGuardUntil).toBe(0)
 
     expect(
       respondToBrowserPasswordSavePrompt({
         promptId: editablePromptId,
         action: 'save',
-        username: targetAfterImport.username,
+        username: refreshedAfterImport.state.target.username,
         expectedMode: 'update',
         expectedEntryId: bobId
       })

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { KeyRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -6,22 +6,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useTranslate } from '@/i18n/use-translate'
-import {
-  createBrowserPasswordSaveDraft,
-  isSameBrowserPasswordSaveTarget,
-  resolveBrowserPasswordSaveDraftUsername,
-  resolveBrowserPasswordSaveTarget,
-  type BrowserPasswordSaveDraft,
-  type BrowserPasswordSavePromptTarget
-} from '#shared/browser/passwords/browser-password-save-target'
+import type { BrowserPasswordSavePromptState } from '#shared/browser/passwords/browser-password-save-target'
 import type {
-  BrowserPasswordSavePrompt,
   BrowserPasswordSavePromptAction,
   BrowserPasswordSavePromptResponse
 } from '#shared/browser/passwords/browser-passwords-types'
 import {
   clearBrowserPasswordSavePrompt,
-  FILL_CLICK_GUARD_MS,
+  updateBrowserPasswordSavePromptDraft,
   useBrowserPasswordPageState
 } from './browser-password-page-store'
 
@@ -42,91 +34,42 @@ export function BrowserPasswordSaveButton({
   isActive: boolean
 }): React.JSX.Element | null {
   const { savePrompt } = useBrowserPasswordPageState(browserPageId)
-  // Why keyed: each offer starts open with its own username, without syncing props into state.
+  // Why keyed: each offer starts open on arrival without syncing props into state.
   return isActive && savePrompt ? (
     <BrowserPasswordSavePopover
-      key={savePrompt.promptId}
+      key={savePrompt.prompt.promptId}
       browserPageId={browserPageId}
-      savePrompt={savePrompt}
+      savePromptState={savePrompt}
     />
   ) : null
 }
 
 function BrowserPasswordSavePopover({
   browserPageId,
-  savePrompt
+  savePromptState
 }: {
   browserPageId: string
-  savePrompt: BrowserPasswordSavePrompt
+  savePromptState: BrowserPasswordSavePromptState
 }): React.JSX.Element {
   const t = useTranslate()
   // Opens on arrival: the offer belongs to the login the user just finished.
   const [open, setOpen] = useState(true)
-  const [draft, setDraft] = useState<BrowserPasswordSaveDraft>(() =>
-    createBrowserPasswordSaveDraft(savePrompt)
-  )
   const [submitting, setSubmitting] = useState(false)
-  const [refreshGuardActive, setRefreshGuardActive] = useState(false)
-  const [targetSwappedNotice, setTargetSwappedNotice] = useState(false)
 
+  const {
+    prompt: savePrompt,
+    draft,
+    target,
+    targetSwappedNotice,
+    refreshGuardUntil
+  } = savePromptState
+  const refreshGuardActive = refreshGuardUntil > 0
   const host = hostOf(savePrompt.origin)
   const canEditUsername = savePrompt.mode === 'save' || Boolean(savePrompt.usernameEditable)
-  const target = resolveBrowserPasswordSaveTarget(savePrompt, draft)
   const isUpdate = target.mode === 'update'
 
-  const refreshGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const lastTargetRef = useRef<BrowserPasswordSavePromptTarget>(target)
-  const lastUpdateEntryIdRef = useRef<string | null>(target.entryId)
-
-  useLayoutEffect(() => {
-    const prev = lastTargetRef.current
-    const next = resolveBrowserPasswordSaveTarget(savePrompt, draft)
-    lastTargetRef.current = next
-    if (isSameBrowserPasswordSaveTarget(prev, next)) {
-      return
-    }
-    const swappedUpdateEntry =
-      next.mode === 'update' &&
-      lastUpdateEntryIdRef.current !== null &&
-      next.entryId !== lastUpdateEntryIdRef.current
-    if (next.mode === 'update') {
-      lastUpdateEntryIdRef.current = next.entryId
-    }
-    setTargetSwappedNotice(swappedUpdateEntry)
-    setRefreshGuardActive(true)
-    if (refreshGuardTimerRef.current !== null) {
-      clearTimeout(refreshGuardTimerRef.current)
-    }
-    refreshGuardTimerRef.current = setTimeout(() => {
-      refreshGuardTimerRef.current = null
-      setRefreshGuardActive(false)
-    }, FILL_CLICK_GUARD_MS)
-  }, [savePrompt, draft])
-
-  useEffect(() => {
-    return () => {
-      if (refreshGuardTimerRef.current !== null) {
-        clearTimeout(refreshGuardTimerRef.current)
-        refreshGuardTimerRef.current = null
-      }
-    }
-  }, [])
-
   const handleUsernameChange = (nextValue: string): void => {
-    const nextDraft: BrowserPasswordSaveDraft = {
-      value: nextValue,
-      resolvedUsername: resolveBrowserPasswordSaveDraftUsername(nextValue, savePrompt)
-    }
-    const nextTarget = resolveBrowserPasswordSaveTarget(savePrompt, nextDraft)
-    setDraft(nextDraft)
-    lastTargetRef.current = nextTarget
-    lastUpdateEntryIdRef.current = nextTarget.entryId
-    setTargetSwappedNotice(false)
-    if (refreshGuardTimerRef.current !== null) {
-      clearTimeout(refreshGuardTimerRef.current)
-      refreshGuardTimerRef.current = null
-    }
-    setRefreshGuardActive(false)
+    updateBrowserPasswordSavePromptDraft(browserPageId, savePrompt.promptId, nextValue)
   }
 
   const respond = async (action: BrowserPasswordSavePromptAction): Promise<void> => {
