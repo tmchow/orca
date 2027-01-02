@@ -1,4 +1,7 @@
-import { normalizeMobileSessionTabSelection } from '../layout/mobile-session-tab-selection'
+import {
+  normalizeMobileSessionTabSelection,
+  selectMobileSessionTab
+} from '../layout/mobile-session-tab-selection'
 import { isReopenedChatTabId } from '#shared/agent-session/view/structured-agent-session-host-tab-id'
 import { randomUUID } from 'node:crypto'
 import { isAgentSessionSurfaceTabId } from '#shared/agent-session/view/agent-session-surface-tab-id'
@@ -31,10 +34,11 @@ export function resolveChatTabActivation(
   )
 }
 
-/** Reject predecessor focus claims; reconstruct the committed surface passively. */
+/** Reject retired tabs and predecessor focus claims; reconstruct the committed surface passively. */
 export function reconcileChatTabIdentities(
   snapshot: RuntimeMobileSessionTabsSnapshot,
-  existing: RuntimeMobileSessionTabsSnapshot | undefined
+  existing: RuntimeMobileSessionTabsSnapshot | undefined,
+  openedSessionId?: string
 ): RuntimeMobileSessionTabsSnapshot {
   const host = getStructuredAgentSessionHost()
   if (!host) {
@@ -66,12 +70,24 @@ export function reconcileChatTabIdentities(
     const current = currentId(tab.sessionId)
     if (
       current === tab.id ||
-      (current && !isReopenedChatTabId(current) && !isReopenedChatTabId(tab.id)) ||
-      (!current && !isReopenedChatTabId(tab.id))
+      (current && !isReopenedChatTabId(current) && !isReopenedChatTabId(tab.id))
     ) {
       return true
     }
-    const record = host.deps.store.getConversation(tab.sessionId)
+    const { store } = host.deps
+    // Only a proven retirement beats a layout; a chat whose open could not be saved still shows.
+    if (
+      !current &&
+      !isReopenedChatTabId(tab.id) &&
+      (tab.sessionId === openedSessionId ||
+        prior.get(tab.sessionId)?.id === tab.id ||
+        store.readOnly ||
+        !store.isSessionTabRetired(tab.sessionId) ||
+        store.isSessionUnreadable(tab.sessionId))
+    ) {
+      return true
+    }
+    const record = store.getConversation(tab.sessionId)
     if (
       record?.location.executionHostId !== 'local' ||
       !namesSameLocalWorktreePath(record.location.workspaceId, snapshot.worktree, process.platform)
@@ -123,12 +139,12 @@ export function reconcileChatTabIdentities(
   }
   tabs.push(...replacements.values())
   const ids = new Set(tabs.map((tab) => tab.id))
-  const active =
-    snapshot.activeTabId && removed.has(snapshot.activeTabId)
-      ? (tabs.find((tab) => tab.id === existing?.activeTabId) ??
-        tabs.find((tab) => tab.isActive) ??
-        tabs[0])
-      : tabs.find((tab) => tab.id === snapshot.activeTabId)
+  const activeRemoved = Boolean(snapshot.activeTabId && removed.has(snapshot.activeTabId))
+  const active = activeRemoved
+    ? (tabs.find((tab) => tab.id === existing?.activeTabId) ??
+      tabs.find((tab) => tab.isActive) ??
+      tabs[0])
+    : tabs.find((tab) => tab.id === snapshot.activeTabId)
   const priorGroups = new Map(existing?.tabGroups?.map((group) => [group.id, group]))
   const groupOf = new Map(
     existing?.tabGroups?.flatMap((group) => group.tabOrder.map((id) => [id, group.id] as const))
@@ -142,7 +158,7 @@ export function reconcileChatTabIdentities(
       addedByGroup.set(groupId, added)
     }
   }
-  return normalizeMobileSessionTabSelection({
+  const next = {
     ...snapshot,
     activeTabId: active?.id ?? null,
     activeTabType: active?.type ?? null,
@@ -163,5 +179,8 @@ export function reconcileChatTabIdentities(
         recentTabIds: group.recentTabIds?.filter((id) => !removed.has(id))
       }
     })
-  })
+  }
+  return activeRemoved
+    ? selectMobileSessionTab(next, active ?? null)
+    : normalizeMobileSessionTabSelection(next)
 }
