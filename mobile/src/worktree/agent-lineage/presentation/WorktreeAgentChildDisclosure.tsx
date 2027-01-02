@@ -56,6 +56,7 @@ export function WorktreeAgentChildToggle({
         !expanded && unread ? `${label}, ${t('agents.list.unread', 'Unread')}` : label
       }
       accessibilityState={{ expanded }}
+      aria-expanded={expanded}
       onPress={(event) => {
         event.stopPropagation()
         onToggle()
@@ -125,6 +126,7 @@ export function WorktreeAgentIdleGroupRow({
               .join(', ')
       }
       accessibilityState={{ expanded }}
+      aria-expanded={expanded}
       onPress={(event) => {
         event.stopPropagation()
         onToggle()

@@ -42,6 +42,7 @@ export function WorktreeAgentSummary({ agents, expanded, unread, now, onToggle }
         .filter(Boolean)
         .join(', ')}
       accessibilityState={{ expanded }}
+      aria-expanded={expanded}
       onPress={(event) => {
         event.stopPropagation()
         onToggle()
