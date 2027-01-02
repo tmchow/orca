@@ -150,6 +150,9 @@ const UNREAD_ELSE = /^(?:[^&|)]|>&)*else/i
 const NOT_CALLED_WORDS = new Set(['call', 'goto', 'if'])
 // CALL re-expands paths. Require a blank since even cd/d can be a batch file (cd\d.cmd).
 const PATH_AND_ENV_BUILTIN = /^(?:cd|chdir|pushd|set)[ \t]/i
+// call reads an echo twice: an escaped & loses the line, and p%40ss becomes p0ss.
+const ECHO_CHANGED_BY_CALL = /^echo(?!\.\w)[ \t.:(](?!.*!errorlevel).*(?:[%^!]|\/\?)/i
+const LAST_REDIRECT = /^>+\s*(?:"[^"]*"|[^\s"])+\s*$/
 
 // call returns from npm/pnpm batch shims but cannot run if, for, rem, labels or ( ) blocks,
 // so call each command those statements run instead of the whole line.
@@ -257,9 +260,22 @@ function callCommand(
   const copied = scopesExit ? wordEnd : from
   // blockDepth may miss a ( after unread syntax, so any ) ends the command then.
   const end = commandEnd(line, from, state.mayHideFor || state.blockDepth > 0)
-  state.mayHideFor ||= FOR_HEADER.test(line.slice(from, end))
+  const command = line.slice(from, end)
+  const piped = line[end] === '|' && line[end + 1] !== '|'
+  state.mayHideFor ||= FOR_HEADER.test(command)
+  if (ECHO_CHANGED_BY_CALL.test(command)) {
+    // (call ) zeroes ERRORLEVEL as call echo does: behind a redirect, so that a failed write still stops setup,
+    // else in front, where an open quote can't swallow it.
+    const redirect = command.slice(scanUntil(command, 0, '>'))
+    if (!redirect) {
+      return { text: '(call )&&', end: from }
+    }
+    if (LAST_REDIRECT.test(redirect) && !piped && !state.mayHideFor) {
+      return { text: `${command}&&(call )`, end }
+    }
+  }
   // cmd re-parses a piped command in a child shell, where these escapes would not survive.
-  if (!escapable || (line[end] === '|' && line[end + 1] !== '|')) {
+  if (!escapable || piped) {
     return { text, end: copied }
   }
   return {

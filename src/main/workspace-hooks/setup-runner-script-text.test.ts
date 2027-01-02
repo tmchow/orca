@@ -97,7 +97,7 @@ describe('buildWindowsRunnerScript', () => {
       'for %%f in (a b c) do (\n  echo %%f\n  if %%f==b npm fail\n)\necho not-here',
       [
         'for %%f in (a b c) do (',
-        'call echo %%f',
+        '(call )&&echo %%f',
         CHECK,
         'if %%f==b call npm fail',
         CHECK,
@@ -214,7 +214,7 @@ describe('buildWindowsRunnerScript', () => {
         CHECK,
         'cd ..',
         CHECK,
-        'call echo %FOO% %BAZ%',
+        '(call )&&echo %FOO% %BAZ%',
         CHECK,
         'goto :eof',
         CHECK,
@@ -226,7 +226,7 @@ describe('buildWindowsRunnerScript', () => {
     [
       'a ^ inside quotes',
       'echo "q ^\necho after',
-      ['call echo "q %%,orca_caret:x=%%', CHECK, 'call echo after', CHECK]
+      ['(call )&&echo "q ^', CHECK, 'call echo after', CHECK]
     ],
     [
       'a for set over several lines',
@@ -241,7 +241,7 @@ describe('buildWindowsRunnerScript', () => {
         "'echo v1'",
         ') do set VER=%%v',
         CHECK,
-        'call echo ver=%VER%',
+        '(call )&&echo ver=%VER%',
         CHECK
       ]
     ],
@@ -371,7 +371,22 @@ describe('buildWindowsRunnerScript', () => {
       ['call set^foo.cmd && call chdir"bar".cmd && call pushd/test.cmd', CHECK]
     ],
     ['iffy.exe "a b"', ['call iffy.exe "a b"', CHECK]],
-    ['echo a ^^\necho b', ['call echo a ^^', CHECK, 'call echo b', CHECK]],
+    ['echo a ^^\necho b', ['(call )&&echo a ^^', CHECK, 'call echo b', CHECK]],
+    [
+      'npm ci || echo a^&b>>.env\necho !errorlevel!\nEcho.Api\\setup echo %A%\nif (%A%)==() echo\necho (x/?y -^> z)',
+      [
+        'call npm ci || echo a^&b>>.env&&(call )',
+        CHECK,
+        'call echo !errorlevel!',
+        CHECK,
+        'call Echo.Api\\setup echo %A%',
+        CHECK,
+        'if (%A%)==() echo',
+        CHECK,
+        '(call )&&echo (x/?y -^> z)',
+        CHECK
+      ]
+    ],
     [
       'npm i "a@^4.1" 100%% && for %%f in (b) do findstr "^K=" %%f',
       [
@@ -380,21 +395,21 @@ describe('buildWindowsRunnerScript', () => {
       ]
     ],
     [
-      'if 1==1 (\n  for %%f in (a) do echo %%f\n  echo 100%%\n)',
+      'if 1==1 (\n  for %%f in (a) do npm i %%f\n  npm i 100%%\n)',
       [
         'if 1==1 (',
-        'for %%f in (a) do call echo %%f',
+        'for %%f in (a) do call npm i %%f',
         CHECK,
-        'call echo 100%%,orca_percent%%',
+        'call npm i 100%%,orca_percent%%',
         CHECK,
         ')',
         CHECK
       ]
     ],
     [
-      'echo "^a" > "o^1%%.txt" "b^"\nsort <r%%s.txt',
+      'findstr "^a" > "o^1%%.txt" "b^"\nsort <r%%s.txt',
       [
-        'call echo "%%,orca_caret:x=a%%" > "o^1%%.txt" "b%%,orca_caret:x=%%"',
+        'call findstr "%%,orca_caret:x=a%%" > "o^1%%.txt" "b%%,orca_caret:x=%%"',
         CHECK,
         'call sort <r%%s.txt',
         CHECK
@@ -403,7 +418,7 @@ describe('buildWindowsRunnerScript', () => {
     [
       'echo 50% & git log "HEAD^"\nif "%CI:~0,1%"=="t" git log "HEAD^"\nfor %%f in (a) do git log --format=%%H "%%f^"',
       [
-        'call echo 50% & call git log "HEAD^"',
+        '(call )&&echo 50% & call git log "HEAD^"',
         CHECK,
         'if "%CI:~0,1%"=="t" call git log "HEAD^"',
         CHECK,
@@ -425,8 +440,8 @@ describe('buildWindowsRunnerScript', () => {
       ]
     ],
     [
-      'if (%M%)==(1) (echo a && echo "^b") else findstr "^K=" .env',
-      ['if (%M%)==(1) (echo a && call echo "%%,orca_caret:x=b%%") else findstr "^K=" .env', CHECK]
+      'if (%M%)==(1) (echo a && npm i "^b") else findstr "^K=" .env',
+      ['if (%M%)==(1) (echo a && call npm i "%%,orca_caret:x=b%%") else findstr "^K=" .env', CHECK]
     ],
     [
       'for %%f in (a) do (\n  if %%f==b (npm ci) 2>nul else (\n    npm i\n  )\n  mkdir %%f\n)',
