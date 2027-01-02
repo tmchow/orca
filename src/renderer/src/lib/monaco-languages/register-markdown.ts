@@ -76,8 +76,9 @@ export function registerMarkdownLanguage(monaco: MonacoModule): void {
   monaco.languages.registerDocumentSymbolProvider(MARKDOWN_LANGUAGE_IDS, {
     displayName: 'Markdown headings',
     provideDocumentSymbols: (model) =>
-      buildMarkdownHeadingSections(model.getLinesContent()).map((section) =>
-        toDocumentSymbol(monaco, model, section)
-      )
+      buildMarkdownHeadingSections(
+        model.getLinesContent(),
+        model.getLanguageId() === MDX_LANGUAGE_ID
+      ).map((section) => toDocumentSymbol(monaco, model, section))
   })
 }

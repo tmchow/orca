@@ -21,6 +21,8 @@ const LIST_MARKER = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/
 const LATER_ORDERED_ITEM = /^ {0,3}(?!0*1[.)])\d{1,9}[.)](?:[ \t]|$)/
 const FRONT_MATTER_FENCE = /^(---|\+\+\+)[ \t]*$/
 // HTML blocks that continue across blank lines until their closer (CommonMark §4.6).
+const MDX_COMMENT_OPEN = /^ {0,3}\{[ \t]*\/\*/
+const MDX_COMMENT_CLOSE = /\*\//
 const HTML_COMMENT_OPEN = /^ {0,3}<!--/
 const HTML_COMMENT_CLOSE = /-->/
 // Mixed case (<Script>) is a JSX component, not raw HTML.
@@ -102,7 +104,10 @@ function isRawHtmlClosed(lines: readonly string[], index: number, open: RegExpMa
   }
 }
 
-function htmlBlockCloser(lines: readonly string[], index: number): RegExp | null {
+function blockCloser(lines: readonly string[], index: number, isMdx: boolean): RegExp | null {
+  if (isMdx && MDX_COMMENT_OPEN.test(lines[index])) {
+    return MDX_COMMENT_CLOSE
+  }
   if (HTML_COMMENT_OPEN.test(lines[index])) {
     return HTML_COMMENT_CLOSE
   }
@@ -126,13 +131,13 @@ function startsBlock(
 }
 
 // Why: a line scan keeps sticky scroll cheap on every edit; a full remark parse would block typing in large files.
-function scanHeadings(lines: readonly string[]): FlatHeading[] {
+function scanHeadings(lines: readonly string[], isMdx: boolean): FlatHeading[] {
   const headings: FlatHeading[] = []
   let fence: string | null = null
   let isFenceIndented = false
   let listColumn = 0
   let inList = false
-  let htmlBlockClose: RegExp | null = null
+  let blockClose: RegExp | null = null
   let previousIsParagraph = false
   const firstLine = frontMatterEnd(lines)
   for (let index = firstLine; index < lines.length; index += 1) {
@@ -148,10 +153,10 @@ function scanHeadings(lines: readonly string[]): FlatHeading[] {
       }
       fence = null
     }
-    htmlBlockClose ??= htmlBlockCloser(lines, index)
-    if (htmlBlockClose) {
-      if (htmlBlockClose.test(line)) {
-        htmlBlockClose = null
+    blockClose ??= blockCloser(lines, index, isMdx)
+    if (blockClose) {
+      if (blockClose.test(line)) {
+        blockClose = null
       }
       previousIsParagraph = false
       continue
@@ -214,10 +219,13 @@ function scanHeadings(lines: readonly string[]): FlatHeading[] {
 }
 
 /** Heading sections nested by level, each spanning until the next heading of the same or a higher level. */
-export function buildMarkdownHeadingSections(lines: readonly string[]): MarkdownHeadingSection[] {
+export function buildMarkdownHeadingSections(
+  lines: readonly string[],
+  isMdx = false
+): MarkdownHeadingSection[] {
   const roots: MarkdownHeadingSection[] = []
   const open: MarkdownHeadingSection[] = []
-  for (const heading of scanHeadings(lines)) {
+  for (const heading of scanHeadings(lines, isMdx)) {
     for (let last = open.at(-1); last && last.level >= heading.level; last = open.at(-1)) {
       last.endLine = heading.startLine - 1
       open.pop()
