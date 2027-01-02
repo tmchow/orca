@@ -549,10 +549,10 @@ its window is hidden or minimized: with the window on screen, the shot keeps the
 rather than repaint the app in front of you, and says so (`themeApplied: false` and a
 `themeReason`). Your width and theme setting are always put back. `--json` prints `{ path, width,
 height, theme, themeApplied, themeReason?, settled, errors, pendingRequests?, actions?,
-restored? }`, where `errors` holds the error banner the panel shows and the errors it logged
-during the capture, and `pendingRequests` counts host calls still unanswered (above 0, the image
-may show the panel still loading). A coding agent reads the
-image to see what it built.
+restored?, openedPage? }`, where `errors` holds the error banner the panel shows and the errors it
+logged during the capture, `pendingRequests` counts host calls still unanswered (above 0, the image
+may show the panel still loading), and `openedPage` is `true` when a full-page shot opened the page.
+A coding agent reads the image to see what it built.
 
 `--act '<json>'` drives a components panel before the capture, with the test kit's verbs: a list
 (at most 20) such as `[{"type":{"label":"New task"},"text":"Ship","submit":true},
@@ -621,27 +621,25 @@ panel shot, without showing or focusing it, and take `--theme` (put back afterwa
 They write `.orca/shots/<plugin-key>-status-bar.png` or `-window.png`. On Linux an html panel's
 guest can come out blank in a `--window` shot; shoot the panel itself for it.
 
-When no workspace is showing, a panel shot selects one of this machine's workspaces in the hidden
-window first; it fails only when Orca has none.
+When no workspace is showing, a sidebar panel shot selects one of this machine's workspaces in the
+hidden window first; it fails only when Orca has none. A full-page shot (`"placement": "page"`)
+needs no workspace, opens the page if it is not showing (`openedPage: true`), and captures the
+page's own area.
 
-`orca plugin dev watch . --shot ./.orca/shots` opens one panel (the first sidebar panel, or
-`--shot-panel <id>`) in the right sidebar once, then after the load and after each reload that
-leaves the plugin running saves a fresh `<plugin-key>-<panel>.png` of it; with `--check`, the
-check runs first. It never switches the sidebar again: while you show another tab or close the
-sidebar it skips the shot and says so once (`shot_skipped`), and resumes when the panel is back.
+`orca plugin dev watch . --shot ./.orca/shots` opens one panel (the first, or `--shot-panel <id>`)
+in the right sidebar or as a full page once, then after the load and after each reload that leaves
+the plugin running saves a fresh `<plugin-key>-<panel>.png` of it; with `--check`, the check runs
+first. It never switches the view again: while you show another tab, close the sidebar, or leave
+the page it skips the shot and says so once (`shot_skipped`), and resumes when the panel is back.
 
 `orca plugin open <plugin-key> [--panel <id>]` shows a panel to you in the right sidebar, or opens
 it as a full page when it sets `"placement": "page"`. `--editor <file>` opens a file in the
 plugin's custom editor. It never brings the window forward.
 
-Orca cannot capture a full page yet: a panel shot of one fails with `page_capture_unsupported`, and
-`dev watch --shot` turns itself off. To see one, open it and use
-`orca plugin shot <plugin-key> --window`.
-
 These need the Orca desktop app, and all but a full page need a workspace showing; `orca serve`
-has no window and refuses them. A shot never changes the view, so while Orca shows Settings or
-another full page it fails with `no_workspace`. With `--environment`, the PNG (at most 5 MiB)
-comes back to the machine that ran the command.
+has no window and refuses them. A sidebar panel shot never leaves Settings or another full page
+(failing with `no_workspace`), and a full-page shot refuses while Settings is open (`page_not_opened`).
+With `--environment`, the PNG (at most 5 MiB) comes back to the machine that ran the command.
 
 To keep a folder loaded without a terminal, use Settings instead:
 

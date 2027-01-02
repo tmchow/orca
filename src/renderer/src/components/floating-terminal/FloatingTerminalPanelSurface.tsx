@@ -55,19 +55,22 @@ export function renderFloatingTerminalPanelSurface(
     refreshOrchestrationSetupVisibility
   }: ReturnType<typeof useFloatingTerminalPanelController>,
   t?: Translate,
-  needsGuestPaint = false
+  needsGuestPaint = false,
+  suppressedForCapture = false
 ): React.JSX.Element {
   return (
     // Stay above notifications but below modals; separate shadow and border shells to keep rounded corners clean.
     <div
       ref={setPanelNode}
       data-floating-terminal-panel
-      aria-hidden={!open}
+      aria-hidden={!open || suppressedForCapture}
       inert={!open}
       tabIndex={-1}
       className={`fixed z-[45] flex min-h-0 min-w-0 rounded-lg bg-transparent text-card-foreground shadow-[0_4px_12px_rgba(0,0,0,0.16),0_24px_64px_rgba(0,0,0,0.32)] outline-none dark:shadow-[0_8px_20px_rgba(0,0,0,0.35),0_28px_72px_rgba(0,0,0,0.58)] ${open ? 'opacity-100' : needsGuestPaint ? 'pointer-events-none opacity-0' : 'invisible pointer-events-none opacity-0'}`}
       style={{
-        visibility: open || needsGuestPaint ? 'visible' : 'hidden',
+        visibility: !suppressedForCapture && (open || needsGuestPaint) ? 'visible' : 'hidden',
+        opacity: suppressedForCapture ? 0 : undefined,
+        pointerEvents: suppressedForCapture ? 'none' : undefined,
         left: bounds.left,
         top: bounds.top,
         width: bounds.width,
@@ -208,7 +211,7 @@ export function renderFloatingTerminalPanelSurface(
         />
       )}
       <FloatingTerminalOrchestrationDialog
-        open={orchestrationDialogOpen}
+        open={orchestrationDialogOpen && !suppressedForCapture}
         onOpenChange={setOrchestrationDialogOpen}
         onSetupStateChange={() => void refreshOrchestrationSetupVisibility()}
       />

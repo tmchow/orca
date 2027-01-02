@@ -39,9 +39,11 @@ export type PluginShotResult = {
   actions?: PluginShotActResult[]
   /** With acts: the panel's atoms were put back after the capture (false: its guest reloaded). */
   restored?: boolean
+  /** A full-page shot opened the page because it was not already showing. */
+  openedPage?: true
 }
 
-/** `ifShown` and the panel was not on screen: nothing was opened, switched or captured. */
+/** `ifShown` and the panel or full page was not on screen: nothing was opened, switched or captured. */
 export type PluginShotNotShown = {
   pluginKey: string
   panelId: string

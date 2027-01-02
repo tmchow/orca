@@ -6,6 +6,7 @@ import PluginPanel from '@/components/right-sidebar/plugin-panels/PluginPanel'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { useTranslate } from '@/i18n/use-translate'
 import { appStoreActions } from '@/store/actions'
+import { usePluginViewCaptureStore } from '@/store/plugins/capture/plugin-view-capture'
 import { usePluginListDerived } from '@/store/plugins/catalog/plugin-contribution-catalog'
 import type { WorktreeNavHistoryPluginPageEntry } from '@/store/slices/ui/workspace-navigation-history'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
@@ -23,6 +24,7 @@ export function PluginPage({
   const live = usePluginListDerived(collectPluginPages).find((entry) => entry.tabKey === tabKey)
   const { title, pluginName } = live ?? page
   const hidden = useAppStoreKey('activityBarHidden', (ids) => isPluginPageHidden(ids, tabKey))
+  const captureWidth = usePluginViewCaptureStore((s) => s.panelWidth)
   const { closePluginsPage, openPluginsPage } = appStoreActions
   useMobilePageEscape(closePluginsPage)
   useEffect(() => {
@@ -56,7 +58,12 @@ export function PluginPage({
           </RailPageMoreMenu>
         }
       />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        // `orca plugin shot` captures exactly this rect, capped to the visible page column.
+        data-plugin-panel-surface={tabKey}
+        style={captureWidth === null ? undefined : { width: captureWidth, maxWidth: '100%' }}
+      >
         <PluginPanel key={tabKey} tabKey={tabKey} page />
       </div>
     </RailPage>

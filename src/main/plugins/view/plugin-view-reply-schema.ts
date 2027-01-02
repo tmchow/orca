@@ -28,7 +28,8 @@ const drawnPanelSchema = lazyZodSchema(() =>
     pendingRequests: z.number().int().nonnegative().optional(),
     actions: z.array(pluginShotActResultSchema).max(PLUGIN_SHOT_MAX_ACTS).optional(),
     subscribed: z.boolean().optional(),
-    guestContentsId: z.number().int().positive().optional()
+    guestContentsId: z.number().int().positive().optional(),
+    openedPage: z.literal(true).optional()
   })
 )
 

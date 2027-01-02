@@ -2,7 +2,6 @@ import { pluginPanelTabKey } from '../../../../../shared/plugins/frames/plugin-t
 import {
   PLUGIN_VIEW_NO_WORKSPACE_CODE,
   PLUGIN_VIEW_NOT_SHOWN_CODE,
-  PLUGIN_VIEW_PAGE_CAPTURE_CODE,
   type PluginViewCapture,
   type PluginViewReply,
   type PluginViewRequest
@@ -34,7 +33,7 @@ import {
 } from './plugin-view-panel-settle'
 import { restoreActedPanel, settleAndActOnPanel } from './plugin-view-capture-acts'
 import { openPluginPage } from '../pages/plugin-pages'
-import { pluginPanelNotShownReason } from './plugin-view-shown'
+import { pluginPageNotShownReason, pluginPanelNotShownReason } from './plugin-view-shown'
 import { endPluginShotReplay, replayPluginPanel } from './plugin-view-replay'
 import { showWorkspaceForFile } from './plugin-view-editor-workspace'
 import { captureOpenEditor } from './plugin-view-editor-capture'
@@ -96,6 +95,36 @@ function showWorkspace(requestId: string, leaveSettings: boolean): Failure | nul
   return null
 }
 
+async function openPagePanel(
+  requestId: string,
+  tabKey: string,
+  capture: PluginViewCapture | undefined
+): Promise<PluginViewReply> {
+  const away = pluginPageNotShownReason(useAppStore.getState(), tabKey)
+  const wasShown = away === null
+  if (capture?.ifShown && away) {
+    return fail(requestId, PLUGIN_VIEW_NOT_SHOWN_CODE, away)
+  }
+  if (!wasShown) {
+    // A capture never leaves Settings: its guard can open an unbounded prompt in a hidden window.
+    if (capture && useAppStore.getState().activeView === 'settings') {
+      return fail(requestId, 'page_not_opened', 'Close Settings before capturing a plugin page.')
+    }
+    if (!(await openPluginPage(tabKey))) {
+      return fail(
+        requestId,
+        'page_not_opened',
+        useAppStore.getState().activeView === 'settings'
+          ? 'The page did not open, because Settings stayed open.'
+          : 'The plugin page could not be opened.'
+      )
+    }
+  }
+  return capture
+    ? capturePanel(requestId, tabKey, capture, { isPage: true, openedPage: !wasShown })
+    : { requestId, ok: true }
+}
+
 async function openPanel(
   request: Extract<PluginViewRequest, { kind: 'open-panel' }>
 ): Promise<PluginViewReply> {
@@ -111,16 +140,7 @@ async function openPanel(
     return fail(requestId, 'panel_unavailable', `This window does not list ${tabKey} yet.`)
   }
   if (panel.placement === 'page') {
-    if (capture) {
-      return fail(
-        requestId,
-        PLUGIN_VIEW_PAGE_CAPTURE_CODE,
-        'Orca cannot capture a plugin page yet.'
-      )
-    }
-    return (await openPluginPage(tabKey))
-      ? { requestId, ok: true }
-      : fail(requestId, 'page_not_opened', 'The page did not open, because Settings stayed open.')
+    return openPagePanel(requestId, tabKey, capture)
   }
   if (capture?.ifShown) {
     // Never open or switch: the person may have moved on to another tab.
@@ -145,8 +165,10 @@ async function openPanel(
 async function capturePanel(
   requestId: string,
   tabKey: string,
-  capture: PluginViewCapture
+  capture: PluginViewCapture,
+  options: { isPage?: boolean; openedPage?: boolean } = {}
 ): Promise<PluginViewReply> {
+  const { isPage = false, openedPage = false } = options
   const wantDark = capture.colorScheme === undefined ? null : capture.colorScheme === 'dark'
   usePluginViewCaptureStore.getState().begin({
     panelWidth: capture.width ?? null,
@@ -163,8 +185,8 @@ async function capturePanel(
     return fail(requestId, 'act_unsupported', 'Only a drawn components panel takes --act.')
   }
   let rect = measurePluginPanelSurface(tabKey)
-  // The panel sits inside the sidebar's border; one correction makes it exactly --width wide.
-  if (rect && capture.width !== undefined && Math.round(rect.width) !== capture.width) {
+  // The sidebar panel sits inside the sidebar's border; one correction makes it exactly --width wide.
+  if (!isPage && rect && capture.width !== undefined && Math.round(rect.width) !== capture.width) {
     usePluginViewCaptureStore
       .getState()
       .setPanelWidth(capture.width + (capture.width - Math.round(rect.width)))
@@ -193,7 +215,8 @@ async function capturePanel(
       ...(prepared.pendingRequests === undefined
         ? {}
         : { pendingRequests: prepared.pendingRequests }),
-      ...(prepared.actions ? { actions: prepared.actions } : {})
+      ...(prepared.actions ? { actions: prepared.actions } : {}),
+      ...(openedPage ? { openedPage: true as const } : {})
     }
   }
 }

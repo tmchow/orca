@@ -32,7 +32,7 @@ export type PluginViewCapture = {
   width?: number
   /** Paint Orca in this mode for this capture only; the setting is not changed. */
   colorScheme?: PluginViewColorScheme
-  /** Capture only if the panel is already the open right-sidebar tab; never open or switch. */
+  /** Capture only if the panel or full page is already on screen; never open or switch. */
   ifShown?: boolean
   /** Run on the drawn components panel, in order, before it is measured. */
   acts?: PluginShotAct[]
@@ -136,6 +136,8 @@ export type PluginViewDrawnPanel = {
   subscribed?: boolean
   /** An editor capture's guest, exactly: other tabs of the same editor share its URL. */
   guestContentsId?: number
+  /** A full-page capture opened the page because it was not already showing. */
+  openedPage?: true
 }
 
 export type PluginViewReply =
@@ -152,5 +154,5 @@ export const PLUGIN_EDITOR_SUBSCRIBE_TIMEOUT_MS = 5_000
 /** An `ifShown` capture found another tab, a closed sidebar or another view on screen. */
 export const PLUGIN_VIEW_NOT_SHOWN_CODE = 'not_shown'
 
-/** A capture named a full page, which no shot can take. */
+/** Legacy code older hosts return when asked to capture a full page. */
 export const PLUGIN_VIEW_PAGE_CAPTURE_CODE = 'page_capture_unsupported'

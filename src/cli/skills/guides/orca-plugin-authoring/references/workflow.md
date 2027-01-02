@@ -40,7 +40,8 @@ re-checks changed commands and shortcuts), `ORCA plugin dev unload <dir>`.
   (`plugin.request` included) to answer and redraw (at most 3s more), then writes a PNG cropped to
   it (default `.orca/shots/<plugin-key>-<panel>.png` in the plugin folder when run inside one, else
   in `<cwd>`) and returns `{ path, width, height, theme, themeApplied, themeReason?, settled,
-  errors, pendingRequests?, actions?, restored? }`. `pendingRequests` above 0 means a worker had
+  errors, pendingRequests?, actions?, restored?, openedPage? }` (`openedPage: true` when a
+  full-page shot opened the page). `pendingRequests` above 0 means a worker had
   not answered, so the PNG may show the loading state. Check a narrow `--width` and both themes. `--theme` applies only while Orca's
   window is hidden or minimized; otherwise `themeApplied` is false with a `themeReason`, so
   nothing on the user's screen repaints.
@@ -95,9 +96,10 @@ and size are put back. Default file `.orca/shots/<plugin-key>-<editor>.png`.
 status bar items draw, and `--window` the whole window, both from the hidden window. Default files
 `.orca/shots/<plugin-key>-status-bar.png` and `-window.png`.
 
-- Both need the desktop app with a workspace. With none showing, a shot selects one of this
-  machine's workspaces in the hidden window. A shot never changes the view: it fails with
-  `no_workspace` while Orca shows Settings or another full page. Without them, use `plugin check`.
+- Both need the desktop app, and all but a full page (`placement: "page"`) need a workspace. With
+  none showing, a sidebar shot selects one of this machine's workspaces in the hidden window. A
+  sidebar shot fails with `no_workspace` while Orca shows Settings or another full page; a
+  full-page shot refuses while Settings is open (`page_not_opened`). Without them, use `plugin check`.
 - From an Orca source checkout, `ORCA` is `node config/scripts/development/launch/orca-dev.mjs` after
   `pnpm run build:cli` and `pnpm run build:electron-vite`; `ORCA open` starts that checkout's dev
   app (`ORCA_BACKGROUND_LAUNCH=1` keeps its window hidden). The CLI has no quit command: stop a

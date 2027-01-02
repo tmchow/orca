@@ -19,18 +19,18 @@ export type PluginDevWatchShot = {
 
 /** What `--shot` asks of the Orca host; the handler binds it to RPC. */
 export type PluginDevWatchShotHost = {
-  /** `--shot-panel`, else the plugin's first sidebar panel; null when it has none. Throws on an unknown id. */
+  /** `--shot-panel`, else the plugin's first panel; null when it has none. Throws on an unknown id. */
   panelOf(entry: PluginHostListEntry | null): string | null
-  /** Shows the panel in the right sidebar; called once per session. */
+  /** Shows the panel (in the right sidebar, or as a full page); called once per session. */
   open(pluginKey: string, panelId: string): Promise<void>
-  /** Captures it only while it is the open right-sidebar tab. */
+  /** Captures it only while it stays on screen (the open right-sidebar tab or full page). */
   take(pluginKey: string, panelId: string): Promise<PluginDevWatchShot | { notShown: string }>
 }
 
 /** Statuses whose panels Orca draws; an errored or invalid reload has nothing new to show. */
 export const PLUGIN_DEV_WATCH_SHOOTABLE = new Set(['running', 'idle', 'restarting'])
 
-/** A capture that fails now always will this session: a full page, or a host too old or without a window. */
+/** A capture that fails now always will this session: a host too old (or without a window) to capture it. */
 function isLastingShotFailure(error: unknown): boolean {
   if (error instanceof RuntimeRpcFailureError) {
     const data: unknown = error.data
@@ -50,10 +50,9 @@ export function pluginDevWatchShotPanel(
   entry: PluginHostListEntry | null,
   requested: string | undefined
 ): string | null {
-  const panels = entry?.panels ?? []
-  const ids = panels.map((panel) => panel.id)
+  const ids = entry?.panels.map((panel) => panel.id) ?? []
   if (requested === undefined) {
-    return (panels.find((panel) => panel.placement !== 'page') ?? panels[0])?.id ?? null
+    return ids[0] ?? null
   }
   if (entry && !ids.includes(requested)) {
     throw new RuntimeClientError(
