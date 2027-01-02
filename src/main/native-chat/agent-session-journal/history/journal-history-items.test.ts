@@ -440,6 +440,17 @@ describe('initial client tail sizing and boundary turn preservation', () => {
     })
   })
 
+  it('opens a short chat whole when its few turns hold more rows than the initial limit', () => {
+    withTail(turnsOf('', 6, 14), (_db, { items, hasOlder }) =>
+      expect([items.length, items[0]?.itemId, items.at(-1)?.itemId, hasOlder]).toEqual([
+        102,
+        'u-0',
+        'r-5',
+        false
+      ])
+    )
+  })
+
   it('extends initial tail cut to the boundary turn marker and keeps partial page when unavailable or oversized', () => {
     withTail(
       [user('u-b'), turn('t-b', 'u-b'), ...tools('b-tool', 't-b', 15), ...turnsOf('', 10, 4)],

@@ -9,7 +9,10 @@ import type {
 } from '#shared/agent-session/agent-session-wire'
 import type { AgentJournalRenderItem } from '#shared/agent-session/journal/agent-session-journal-types'
 import { countIo, expectIoAtScale, wrapIo } from '#shared/testing/operation-count.test-support'
-import { getStructuredAgentSessionReadOwner } from '@/runtime/native-chat/session-read/structured-agent-session-read-owner'
+import {
+  getSpeculativeStructuredAgentSessionReadOwner,
+  getStructuredAgentSessionReadOwner
+} from '@/runtime/native-chat/session-read/structured-agent-session-read-owner'
 import { resetStructuredAgentSessionReadOwnersForTests } from '@/runtime/native-chat/session-read/structured-agent-session-read-owner-registry'
 import type { AppState } from '@/store/types'
 import {
@@ -133,6 +136,31 @@ function holdOlderReads(live: number): () => void {
   return () => reads.splice(0).forEach(({ read, resolve }) => resolve(beforePage(read, live)))
 }
 
+/** A host that reports its whole journal state, holding rows 1 to `newest`. */
+function serveChat(newest: number): void {
+  host.history.mockImplementation(async (read: BeforeRead | { direction: 'tail' }) =>
+    read.direction === 'before'
+      ? beforePage(read, newest)
+      : { ok: true, page: { ...page('tail', newest - 74, newest, newest), working: false } }
+  )
+  host.subscribe.mockImplementation(async (_target, _params, deliver: Deliver) => {
+    deliver(missedRows(newest, newest))
+    return { unsubscribe: () => {} }
+  })
+}
+
+/** The transcript and the Needs you prompt both find their reader while rendering, then start it. */
+async function openChat() {
+  const transcript = getSpeculativeStructuredAgentSessionReadOwner('chat', TARGET)
+  const prompt = getSpeculativeStructuredAgentSessionReadOwner('chat', TARGET)
+  const stops = [
+    transcript.activate(EFFECTS),
+    prompt.activate({ ...EFFECTS, showsReplyText: false })
+  ]
+  await settle(5000)
+  return { owner: transcript, leave: () => stops.forEach((stop) => stop()) }
+}
+
 const SHOWN: { isVisible: boolean; fillsWhileWaiting?: boolean } = { isVisible: true }
 
 /** The transcript's own history hooks over a real read owner. */
@@ -203,6 +231,64 @@ function showTranscript(owner: Owner) {
 
 const JUMP_ROW = 'item-100'
 const oldestRow = (owner: Owner): number => owner.getSnapshot().state.items[0]!.sequence
+
+// Guards #53792 (read on to 300 rows), #20581 (reopening re-read) and #69957 (each reader subscribed).
+describe('what opening a chat asks the host for', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    host.history.mockReset()
+    host.subscribe.mockReset()
+  })
+
+  afterEach(() => {
+    resetStructuredAgentSessionReadOwnersForTests()
+    vi.useRealTimers()
+  })
+
+  it.each([
+    { open: 'cold', history: 1, rpc: 2 },
+    { open: 'warm', history: 0, rpc: 1 }
+  ])(
+    'subscribes once on a $open open, with $history history reads',
+    async ({ open, history, rpc }) => {
+      const io = countIo()
+      try {
+        await expectIoAtScale(
+          async (newest) => {
+            serveChat(newest)
+            if (open === 'warm') {
+              const { leave } = await openChat()
+              leave()
+              // Six newer chats push this one out to its compact saved page.
+              for (let other = 0; other < 6; other++) {
+                const owner = getStructuredAgentSessionReadOwner(`other-${other}`, TARGET)
+                owner.publishCreated(page('tail', 1, 1, 1))
+                owner.activate(EFFECTS)()
+              }
+            }
+            host.history.mockClear()
+            host.subscribe.mockClear()
+          },
+          async (_state, newest) => {
+            const { owner } = await openChat()
+            const { state, current } = owner.getSnapshot()
+            expect([state.items.at(-1)?.sequence, current]).toEqual([newest, true])
+            expect(host.subscribe).toHaveBeenCalledTimes(1)
+            expect(host.history).toHaveBeenCalledTimes(history)
+          },
+          {
+            n: 300,
+            io,
+            ceiling: { fs: 0, rpc, sql: 0 },
+            cleanup: () => resetStructuredAgentSessionReadOwnersForTests()
+          }
+        )
+      } finally {
+        io.restore()
+      }
+    }
+  )
+})
 
 describe('older history on return to a chat', () => {
   beforeEach(() => {
