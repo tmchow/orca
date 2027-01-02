@@ -41,6 +41,8 @@ export type NativeChatTranscriptSlotsInput = {
   openedPullRequests?: ReadonlyMap<string, readonly NativeChatOpenedPullRequest[]>
   /** Turns the reader opened. Everything else with a duration stays folded. */
   expandedTurnKeys: ReadonlySet<string>
+  /** Group rooms: a closed turn hides its answered approvals, except a sign-in page still open. */
+  foldResolvedApprovals?: boolean
   isWorking: boolean
   queueSendsNext?: boolean
   /** Session-level lifecycle, which outlives a transcript that never said "done". */
