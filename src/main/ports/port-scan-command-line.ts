@@ -9,19 +9,25 @@ const COMPACT_THRESHOLD_CHARS = 8_192
 // the only positions where WorkspacePortPathIndex.findCommand can begin a POSIX workspace match.
 const POSIX_PATH_START_RE = /[\s"'=]\//
 const MAX_RETAINED_PS_CHARS = 2 * 1024 * 1024
+// Keeps the leading `:/` boundary while breaking spliced matches across dropped runs.
+const DROPPED_CLASSPATH_SENTINEL = ':/\x1f'
+// Retains up to two `:/...` segments per path start so colon workspace paths stay intact.
+const MAX_KEPT_COLON_SLASH_ENTRIES_PER_PATH = 2
 
-function isClasspathEntryCandidate(entry: string): boolean {
+function hasPosixPathStart(entry: string): boolean {
+  return entry.includes('\0') || POSIX_PATH_START_RE.test(entry)
+}
+
+function isColonSlashSegment(entry: string): boolean {
   return (
     entry.length >= 2 &&
     entry.charCodeAt(0) === 58 &&
     entry.charCodeAt(1) === 47 &&
-    entry.charCodeAt(2) !== 47 &&
-    !entry.includes('\0') &&
-    !POSIX_PATH_START_RE.test(entry)
+    entry.charCodeAt(2) !== 47
   )
 }
 
-/** Drop provably unmatchable POSIX `:/...` classpath entries while preserving all workspace and container matches. */
+/** Drop provably unmatchable POSIX `:/...` classpath entries while preserving workspace and container matches. */
 export function compactPosixClasspathCommandLine(commandLine: string): string {
   if (commandLine.length <= COMPACT_THRESHOLD_CHARS) {
     return commandLine
@@ -32,6 +38,8 @@ export function compactPosixClasspathCommandLine(commandLine: string): string {
   }
   const prefix = commandLine.slice(0, firstColon)
   let hasContainerMatch = CONTAINER_PROCESS_RE.test(prefix)
+  let keptColonSlashInRun = 0
+  let droppedRun = false
   const kept: string[] = [prefix]
   let start = firstColon
   for (
@@ -44,8 +52,20 @@ export function compactPosixClasspathCommandLine(commandLine: string): string {
     if (entryHasContainer) {
       hasContainerMatch = true
     }
-    if (entryHasContainer || !isClasspathEntryCandidate(entry)) {
+    const startsPath = hasPosixPathStart(entry)
+    if (startsPath || !isColonSlashSegment(entry)) {
+      if (startsPath) {
+        keptColonSlashInRun = 0
+      }
+      droppedRun = false
       kept.push(entry)
+    } else if (entryHasContainer || keptColonSlashInRun < MAX_KEPT_COLON_SLASH_ENTRIES_PER_PATH) {
+      keptColonSlashInRun += 1
+      droppedRun = false
+      kept.push(entry)
+    } else if (!droppedRun) {
+      droppedRun = true
+      kept.push(DROPPED_CLASSPATH_SENTINEL)
     }
     start = nextColon
   }
@@ -63,6 +83,8 @@ export class DarwinPsOutput {
   private seenColon = false
   private lineHasContainerMatch = false
   private lineHasData = false
+  private keptColonSlashInRun = 0
+  private droppedRun = false
 
   write(chunk: string): void {
     let start = 0
@@ -129,21 +151,43 @@ export class DarwinPsOutput {
     this.pendingSegment += part
   }
 
+  private appendKept(part: string): void {
+    if (this.retained.length + this.kept.length + part.length + 1 > MAX_RETAINED_PS_CHARS) {
+      throw new Error('Port scan output is too large.')
+    }
+    this.kept += part
+  }
+
   private flushColonSegment(): void {
     const segment = this.pendingSegment
     this.pendingSegment = ''
     if (!this.seenColon) {
       this.seenColon = true
       this.lineHasContainerMatch = CONTAINER_PROCESS_RE.test(segment)
-      this.kept += segment
+      this.appendKept(segment)
       return
     }
     const segmentHasContainer = !this.lineHasContainerMatch && CONTAINER_PROCESS_RE.test(segment)
     if (segmentHasContainer) {
       this.lineHasContainerMatch = true
     }
-    if (segmentHasContainer || !isClasspathEntryCandidate(segment)) {
-      this.kept += segment
+    const startsPath = hasPosixPathStart(segment)
+    if (startsPath || !isColonSlashSegment(segment)) {
+      if (startsPath) {
+        this.keptColonSlashInRun = 0
+      }
+      this.droppedRun = false
+      this.appendKept(segment)
+    } else if (
+      segmentHasContainer ||
+      this.keptColonSlashInRun < MAX_KEPT_COLON_SLASH_ENTRIES_PER_PATH
+    ) {
+      this.keptColonSlashInRun += 1
+      this.droppedRun = false
+      this.appendKept(segment)
+    } else if (!this.droppedRun) {
+      this.droppedRun = true
+      this.appendKept(DROPPED_CLASSPATH_SENTINEL)
     }
   }
 
@@ -156,6 +200,8 @@ export class DarwinPsOutput {
     this.seenColon = false
     this.lineHasContainerMatch = false
     this.lineHasData = false
+    this.keptColonSlashInRun = 0
+    this.droppedRun = false
     if (this.retained.length + line.length + 1 > MAX_RETAINED_PS_CHARS) {
       throw new Error('Port scan output is too large.')
     }

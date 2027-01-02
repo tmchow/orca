@@ -243,6 +243,91 @@ describe('lossless POSIX classpath compaction and streaming Darwin ps output', (
     expect(() => incomplete.finish()).toThrow('Incomplete port scan observation.')
   })
 
+  it('prevents spliced colon matches and preserves colon-slash and trailing-colon workspaces', () => {
+    setPlatform('darwin')
+    const pad = 'x'.repeat(8_400)
+    const cp = Array.from({ length: 1200 }, (_, i) => `/m2/dep-${i}.jar`).join(':')
+    const blue = workspace('blue', '/work/api:blue')
+    const deepBlue = workspace('deep-blue', '/work/api:/dep1:/dep2:blue')
+    const trailing = workspace('trailing', '/work/app:')
+    const workspaces = [
+      workspace('demo', '/work/demo:/api:dev'),
+      workspace('team', '/work/team:/app'),
+      workspace('nested', '/work/a:/b:/c')
+    ]
+    const ownerOf = (command: string, list: ReturnType<typeof workspace>[]) =>
+      attributePortToWorkspace({ commandLine: compactPosixClasspathCommandLine(command) }, list)
+        ?.worktreeId
+
+    expect(
+      ownerOf(`node --search=/work/api:/dep:blue/server.js --pad=${pad}`, [blue])
+    ).toBeUndefined()
+    expect(
+      ownerOf(`node --search=/work/api:/dep1:/dep2:/dep3:blue/server.js --pad=${pad}`, [
+        blue,
+        deepBlue
+      ])
+    ).toBeUndefined()
+    expect(ownerOf(`node /work/api:blue/server.js --pad=${pad}`, [blue])).toBe('blue')
+    expect(
+      ownerOf(`node /work/app:/a:/b:/c:/server.js --port=127.0.0.1:3000 --pad=${pad}`, [trailing])
+    ).toBe('trailing')
+
+    setPlatform('linux')
+    expect(
+      ownerOf(`node\0--search=/work/api:/dep1:/dep2:/dep3:blue/server.js\0--pad=${pad}`, [
+        blue,
+        deepBlue
+      ])
+    ).toBeUndefined()
+
+    setPlatform('darwin')
+    expect(ownerOf(`node /work/demo:/api:dev/server.js --pad=${pad}`, workspaces)).toBe('demo')
+    expect(
+      ownerOf(`node /work/team:/app/server.js --url=http://127.0.0.1:3000 --pad=${pad}`, workspaces)
+    ).toBe('team')
+
+    const javaTeam = compactPosixClasspathCommandLine(
+      `java -Dapp=/work/team:/app -cp classes:${cp} Main`
+    )
+    const javaNested = compactPosixClasspathCommandLine(
+      `java -cp ${cp} --dir=/work/a:/b:/c --url=http://127.0.0.1:3000 Main`
+    )
+    expect(javaTeam.length).toBeLessThan(1_024)
+    expect(javaNested.length).toBeLessThan(1_024)
+    expect(attributePortToWorkspace({ commandLine: javaTeam }, workspaces)?.worktreeId).toBe('team')
+    expect(attributePortToWorkspace({ commandLine: javaNested }, workspaces)?.worktreeId).toBe(
+      'nested'
+    )
+
+    const psLine = `  202 Thu Sep  3 16:02:01 2026 /usr/bin/java -cp ${cp}:/opt/container-runtime/api.jar:${cp} --dir=/work/team:/app --pad=${pad}\n`
+    const whole = new DarwinPsOutput()
+    whole.write(psLine)
+    const streamed = whole.finish()
+    const chunked = new DarwinPsOutput()
+    let prev = 0
+    for (const next of [28, 65, 8192, 16_000, psLine.indexOf(':/app') + 1]) {
+      chunked.write(psLine.slice(prev, next))
+      prev = next
+    }
+    chunked.write(psLine.slice(prev))
+    expect(chunked.finish()).toBe(streamed)
+
+    const pass1Cmd = streamed.trimEnd().replace(/^\s*\d+\s+.{24}\s+/, '')
+    expect(pass1Cmd.length).toBeGreaterThan(8_192)
+    expect(compactPosixClasspathCommandLine(pass1Cmd)).toBe(pass1Cmd)
+    expect(attributePortToWorkspace({ commandLine: pass1Cmd }, workspaces)?.worktreeId).toBe('team')
+    expect(
+      enrichPort(
+        {
+          port: { host: '127.0.0.1', port: 8080, processName: 'java', commandLine: pass1Cmd },
+          owner: undefined
+        },
+        undefined
+      ).kind
+    ).toBe('container')
+  })
+
   it('reuses attribution across sockets of the same PID only when metadata matches', () => {
     const probes = normalizeWorkspacePortProbes([
       workspace('alpha', '/work/alpha'),
