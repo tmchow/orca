@@ -40,8 +40,13 @@ div[data-bot-home-banner] {
   text-overflow: ellipsis;
 }
 
-.native-chat-appearance:has(> .pane-title-bar > [data-bot-home-banner]) {
-  container: bot-chat-pane / inline-size;
+/* The chat hangs its pane header from a `display: contents` wrapper, which `>` still counts.
+   `size` keeps the chat surface's own containment, which its cqh limits need. */
+.native-chat-appearance:has(
+  > .pane-title-bar > [data-bot-home-banner],
+  > .contents > .pane-title-bar > [data-bot-home-banner]
+) {
+  container: bot-chat-pane / size;
 }
 
 /* The title bar has 2px padding on either side of its 260px content cutoff. */
