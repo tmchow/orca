@@ -4,13 +4,13 @@ import { basename } from '@/lib/path'
 import { translate } from '@/i18n/i18n'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store/index'
-import { useAppStateValue } from '@/store/retained-views/app-state-view'
-import { useAppStoreKey } from '@/store/use-app-store-keys'
+import { useAppStoreFieldsWhen, useAppStoreKey } from '@/store/use-app-store-keys'
 import type { AppState } from '@/store/types'
 import { worktreeGitCopyHostId } from '@/lib/workspace/ownership/worktree-git-copy'
 import { getExecutionHostLabel, type ExecutionHostId } from '#shared/execution-host/execution-host'
 import type { RuntimeClientTarget } from '#shared/remote-runtime/host-catalog/runtime-client-target'
-import { selectWorktreeAgentActivitySummary } from '@/store/slices/agent-status/projection/worktree-agent-activity-summary'
+import { agentRowFields } from '@/components/sidebar/workspace-card/activity/worktree-agent-host-ownership'
+import { getSharedWorktreeAgentRowsSelector } from '@/components/sidebar/workspace-card/activity/worktree-agent-rows-projection'
 import { BranchPicker } from './BranchPicker'
 import { useWorkspaceCopyStatus } from './use-workspace-copy-status'
 
@@ -76,8 +76,20 @@ export function WorkspaceBranchPicker({
     [environmentId]
   )
   const environmentName = useAppStoreKey('runtimeEnvironments', selectEnvironmentName)
-  const workspaceAgentWorking = useAppStateValue(
-    (state) => selectWorktreeAgentActivitySummary(state, worktreeId).hasLiveWorking
+  const workspaceAgentWorking = useAppStoreFieldsWhen(
+    open,
+    agentRowFields,
+    (state) => {
+      const { projection } = state.agentStatusByPaneKey
+      return (
+        projection.summary(worktreeId).hasLiveWorking &&
+        projection.hasLiveWorkingOnHost(
+          worktreeId,
+          getSharedWorktreeAgentRowsSelector(worktreeId, hostId)(state)
+        )
+      )
+    },
+    false
   )
   const agentWorking = workspaceAgentWorking || agentNotice !== undefined
   const showDirtyBlocker =

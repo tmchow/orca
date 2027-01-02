@@ -144,6 +144,20 @@ export class AgentStatusProjection {
   summary(worktreeId: string): WorktreeAgentActivitySummary {
     return this.data.worktrees.get(worktreeId)?.summary ?? EMPTY_SUMMARY
   }
+  /** Whether an agent works here on the host of `hostRows`; one without a display row still counts. */
+  hasLiveWorkingOnHost(worktreeId: string, hostRows: readonly DashboardAgentRow[]): boolean {
+    const owned = new Set(hostRows.map((row) => row.paneKey))
+    const elsewhere = this.keys(worktreeId).filter((key) => {
+      const source = this.data.contributions.get(key)
+      return (
+        !owned.has(key) &&
+        source?.worktreeId === worktreeId &&
+        source.flags.includes('hasLiveWorking')
+      )
+    })
+    const working = this.data.worktrees.get(worktreeId)?.counts.get('hasLiveWorking') ?? 0
+    return working > elsewhere.length
+  }
   tabPanes(tabId: string, done: boolean): readonly TabAgentPane[] {
     const icons = this.data.iconsByTab.get(tabId)
     if (!icons) {
