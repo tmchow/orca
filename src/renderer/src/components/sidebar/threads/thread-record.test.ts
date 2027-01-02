@@ -2,6 +2,7 @@ import { makeWorktree } from '@/store/slices/worktrees/worktree.test-fixture'
 import { closedThread } from './closed-thread'
 import { projectOpenThreads } from './open-thread-records'
 import { noClosedChoices } from './snooze/closed-choices'
+import { movedWorkspaces, rowsInMovedWorkspaces } from './rows-in-moved-workspaces'
 import { movedRecordLookup, sentRecords } from './thread-keys'
 import { restoreCompletion, rollbackReplacement, sameChoice } from './thread-history-writer'
 import { providerForSameTurn } from './thread-provider'
@@ -48,6 +49,23 @@ it('rolls back a failed snooze across background work without undoing a newer me
   const pending = { ...choice, key: 'provisional' }
   expect(mergeThread(working, working, pending, 340, false).snoozedUntil).toBe(900)
   expect(mergeThread(working, messaged, pending, 340, false).snoozedUntil).toBeUndefined()
+})
+
+it('keeps the closed threads of a workspace that got another folder', () => {
+  const rows = new Map([[session.key, session]])
+  const worktree = (id: string) => makeWorktree({ id, repoId: 'r' })
+  const moved = { ...worktree('w2'), priorWorktreeIds: ['w'] }
+  const follow = (...listed: (typeof moved | ReturnType<typeof worktree>)[]) =>
+    rowsInMovedWorkspaces(rows, movedWorkspaces({ r: listed }, []), () => snoozed)
+  // Chosen in this window since the history was read.
+  const snoozed = { ...session, snoozedUntil: 900 }
+  const followed = migrateThreadKeys(follow(moved), new Set())
+  const key = '["local","w2","terminal","codex","session"]'
+  expect(followed.removed).toEqual([session.key])
+  expect([...followed.rows]).toEqual([[key, { ...snoozed, key, workspace: 'w2' }]])
+  expect(follow(moved, worktree('w'))).toBe(rows)
+  expect(follow(moved, { ...moved, id: 'w3' })).toBe(rows)
+  expect(follow({ ...moved, hostId: 'ssh:other' })).toBe(rows)
 })
 
 it('keeps a same-turn Done choice when the provider ID arrives before the pane closes', () => {

@@ -35,6 +35,8 @@ import {
 export type { SavedThread, SidebarThread } from './thread-record'
 import { projectOpenThreads, type StableRow } from './open-thread-records'
 import { findChatTab, useSettledChatStops } from './use-settled-chat-stops'
+import { movedWorkspaces, rowsInMovedWorkspaces } from './rows-in-moved-workspaces'
+import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
 import { useActiveThreadRecords } from './use-active-thread-records'
 import { combinedRows, updateChoices, useProfileHistory } from './use-profile-history'
 import type { Worktree } from '#shared/worktree/types'
@@ -79,9 +81,18 @@ export function useThreadHistory(
   const { profile, persistent, history, setHistory, ready, writer } = state
   const { saving, replacing, replace, choose } = useHistoryWrites(state, directHosts)
   const { active, excluded, workers } = useActiveThreadRecords(live, workerThreads, keepOpenThreads)
-  const base = history.profile === profile ? history.rows : empty
+  const saved = history.profile === profile ? history.rows : empty
   const recent = history.profile === profile ? (history.live ?? empty) : empty
   const closedWakes = (history.profile === profile && history.closedWakes) || noClosedChoices
+  const worktreesByRepo = selectWorktreesByRepo(store)
+  const moved = useMemo(
+    () => movedWorkspaces(worktreesByRepo, store.repos),
+    [worktreesByRepo, store.repos]
+  )
+  const base = useMemo(
+    () => rowsInMovedWorkspaces(saved, moved, (key) => recent.get(key) ?? closedWakes.get(key)),
+    [saved, moved, recent, closedWakes]
+  )
   const retry = useSyncExternalStore(
     writer?.subscribeRetry ?? noWriter,
     writer?.needsRetry ?? noRetry

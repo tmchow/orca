@@ -5,6 +5,7 @@ import {
   findThreadRecord,
   parseThreadRecords,
   putThreadRecord,
+  threadKey,
   type ThreadRecord,
   type ThreadRecords
 } from './thread-record'
@@ -102,13 +103,23 @@ describe('thread records', () => {
     const good = { ...early, last: { title: 'A', at: 1 } }
     expect(
       parseThreadRecords({
-        good,
+        [threadKey(good)]: good,
         noPane: { ...good, pane: undefined },
         badChoice: { ...good, choice: { state: 'gone', at: 1 } },
         badClock: { ...good, last: { title: 'A', at: 'x' } },
         text: 'text'
       })
-    ).toEqual({ good })
+    ).toEqual({ [threadKey(good)]: good })
     expect(parseThreadRecords([good])).toEqual({})
+  })
+
+  it('finds a thread whose workspace a move renamed in the record but not in its saved key', () => {
+    const moved = { ...early, workspace: 'r1::C:\\w', provider: 's', last: { title: 'A', at: 101 } }
+    const since = { ...moved, pane: 'tab-9:leaf', last: { title: 'B', at: 102 } }
+    const stale = threadKey({ ...moved, workspace: 'r1::/home/u/w' })
+    expect(parseThreadRecords({ [stale]: moved })).toEqual({ [threadKey(moved)]: moved })
+    const newest = { [threadKey(since)]: since }
+    expect(parseThreadRecords({ ...newest, [stale]: moved })).toEqual(newest)
+    expect(parseThreadRecords({ [threadKey(moved)]: moved, [stale]: since })).toEqual(newest)
   })
 })

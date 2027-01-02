@@ -202,7 +202,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-function isThreadRecord(value: unknown): boolean {
+function isThreadRecord(value: unknown): value is ThreadRecord {
   if (!isRecord(value)) {
     return false
   }
@@ -234,7 +234,13 @@ export function parseThreadRecords(saved: unknown): ThreadRecords {
   if (!isRecord(saved)) {
     return {}
   }
-  const kept = Object.entries(saved).filter(([, value]) => isThreadRecord(value))
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: isThreadRecord checked every field of each value.
-  return Object.fromEntries(kept) as ThreadRecords
+  const kept: Record<string, ThreadRecord> = {}
+  // By its own name: a workspace's move out of WSL renames it in the record, but not inside the saved key.
+  for (const value of Object.values(saved).filter(isThreadRecord)) {
+    const key = threadKey(value)
+    if (!kept[key] || threadStamp(value) > threadStamp(kept[key])) {
+      kept[key] = value
+    }
+  }
+  return kept
 }
