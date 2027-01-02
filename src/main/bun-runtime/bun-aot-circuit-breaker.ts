@@ -144,6 +144,8 @@ export function clearBunAotCircuitBreakerObservers(): void {
   setBunAotFallbackObserver(null)
 }
 
+export const DAEMON_TIMED_OUT_LOADING = 'Daemon startup timed out while still loading'
+
 export function classifyDaemonBunAotFailure(error: unknown): {
   reason: string
   exitCode?: number
@@ -151,6 +153,9 @@ export function classifyDaemonBunAotFailure(error: unknown): {
   const message = errorMessage(error)
   // Restrict matching to the primary error line so appended stderr text cannot misclassify exits.
   const primaryLine = message.split(/\r?\n/, 1)[0] ?? message
+  if (primaryLine.includes(DAEMON_TIMED_OUT_LOADING)) {
+    return { reason: 'startup_timeout_loading' }
+  }
   if (primaryLine.includes('timed out')) {
     return { reason: 'startup_timeout' }
   }
@@ -177,6 +182,8 @@ export function recordClassifiedDaemonBunAotFallback(
   recordBunAotFallback(role, classified.reason, {
     elapsedMs: performance.now() - attemptStartedAt,
     exitCode: classified.exitCode,
+    // A slow disk says little about Bun: Node for this session, and only a second miss in a row ends it.
+    ...(classified.reason === 'startup_timeout_loading' ? { missedStart: 'no_answer' } : {}),
     daemonKind: bunAotDaemonKind(entryPath)
   })
 }

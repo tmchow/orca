@@ -67,6 +67,8 @@ export type DaemonChildSpawnOptions = {
   spawnAdmission?: 'observe' | 'enforce'
   /** Defaults to 10 s (30 s on Windows for antivirus cold starts); callers may override. */
   startupTimeoutMs?: number
+  /** Until when (performance.now) an AppImage's Bun that is still loading may go past its limit. */
+  bunMayLoadUntilMs?: number
   /** Linux Bun servers: the Node of the slot installed beside them, which then runs the daemon. */
   nodePartnerExecPath?: string
   /** Linux Bun servers whose own Bun runs the daemon: the Node host that takes over if it does not start. */

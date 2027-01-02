@@ -16,13 +16,17 @@ import {
 } from './daemon-launched-child-spawn'
 import { nodeHostAfter } from '../executable-host/linux/orcad-bun-daemon'
 import { appImageLaunchRungs } from './daemon-appimage-launch-rungs'
-import { recordClassifiedDaemonBunAotFallback } from '../../bun-runtime/bun-aot-circuit-breaker'
+import {
+  DAEMON_TIMED_OUT_LOADING,
+  recordClassifiedDaemonBunAotFallback
+} from '../../bun-runtime/bun-aot-circuit-breaker'
 import { isJitDaemonStartupTimeout, resolveDaemonStartupTimeoutMs } from './daemon-startup-timeout'
 import { loadDaemonSocketBindRefusal } from '../endpoint/publication/daemon-unix-socket-path'
 import { markDaemonReady, startDaemonHealthProbe } from '../observability/daemon-runtime-health'
 import { parseDaemonReadyIdentity } from '../endpoint/identity/daemon-ready-identity'
 import { unlinkOwnedDaemonPidFile, type DaemonProcessHandle } from './daemon-spawner'
 import { DaemonStartError } from './daemon-start-error'
+import { watchDaemonStartup } from './daemon-startup-watch'
 import { watchLaunchedDaemonExit } from './daemon-exit-record'
 
 import { removeBunDaemonRun } from './bun-daemon-run-record'
@@ -219,12 +223,9 @@ async function launchDaemonChildAttempt(
   let launchedIdentity: DaemonEndpointIdentity | null = null
   let endpointUnavailableReason: 'occupied' | 'lost' | 'inconclusive' | null = null
   const startupSignal = new Promise<void>((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined
     let settled = false
     function cleanupStartupListeners(): void {
-      if (timer) {
-        clearTimeout(timer)
-      }
+      stopWatching()
       child.off('message', onReadyMessage)
       child.off('error', onStartupError)
       child.off('exit', onStartupExit)
@@ -306,9 +307,22 @@ async function launchDaemonChildAttempt(
         new DaemonStartError('child_exited', `Daemon exited during startup with code ${code}`)
       )
     }
-    timer = setTimeout(
-      () => void fail(new DaemonStartError('child_timeout', 'Daemon startup timed out')),
-      resolveDaemonStartupTimeoutMs(options.startupTimeoutMs, bunRole)
+    const stopWatching = watchDaemonStartup(
+      child,
+      {
+        timeoutMs: resolveDaemonStartupTimeoutMs(options.startupTimeoutMs, bunRole),
+        // Only the AppImage's own Bun daemon: every other launch keeps its fixed limit.
+        mayLoadUntilMs: options.extractedGeneration?.bunRuntimePath
+          ? (options.bunMayLoadUntilMs ?? 0)
+          : undefined
+      },
+      (isStillLoading) =>
+        void fail(
+          new DaemonStartError(
+            'child_timeout',
+            isStillLoading ? DAEMON_TIMED_OUT_LOADING : 'Daemon startup timed out'
+          )
+        )
     )
 
     child.on('message', onReadyMessage)
