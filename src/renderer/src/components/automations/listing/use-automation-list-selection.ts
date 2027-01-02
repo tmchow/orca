@@ -56,10 +56,11 @@ export function useAutomationListSelection(
     if (!hasSelection) {
       return
     }
-    // Escape leaves the page otherwise.
+    // Escape leaves the page otherwise. A held Escape that closed the menu keeps the selection.
     const onKeyDown = (event: KeyboardEvent): void => {
       if (
         event.key === 'Escape' &&
+        !event.repeat &&
         !event.defaultPrevented &&
         !isImeOwnedKeyboardEvent(event) &&
         !hasVisibleOverlay()
