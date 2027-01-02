@@ -13,6 +13,7 @@ import {
   isPrimarySelectionEnabled,
   setPrimarySelectionText
 } from '@/lib/clipboard/primary-selection/primary-selection'
+import { copyClipboardText } from '@/lib/clipboard/copy-clipboard-text'
 import { translate } from '@/i18n/i18n'
 import { createContextualCopyHintRefresh } from './contextual-copy-hint-refresh'
 
@@ -242,7 +243,13 @@ export function setupContextualCopy({
     }
 
     // Embed file/line context at copy time because terminal agents receive plain text only.
-    await window.api.ui.writeClipboardText(copiedText)
+    const copied = await copyClipboardText({
+      text: copiedText,
+      failureMessage: translate('browser.grabToast.copyFailed', "Couldn't copy")
+    })
+    if (!copied) {
+      return false
+    }
     // Suppress the hint for this selection after copying so it does not duplicate the confirmation toast.
     lastCopiedSelectionKey = getSelectionKey()
     copyHintNode.style.display = 'none'
