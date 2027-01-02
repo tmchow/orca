@@ -38,7 +38,8 @@ export type DriveFile = z.infer<typeof DriveFileSchema>
 // Drive ids are long; a short word is a folder's name, never an id.
 const ID = /^[A-Za-z0-9_-]{19,}$/
 const LINKED_ID = [
-  /\/(?:document|spreadsheets|presentation|drawings|forms|file)\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]+)/,
+  // d/e/<id> is a published copy that names no Drive file.
+  /\/(?:document|spreadsheets|presentation|drawings|forms|file)\/(?:u\/\d+\/)?d\/(?!e\/)([A-Za-z0-9_-]+)/,
   /\/folders\/([A-Za-z0-9_-]+)/
 ]
 
