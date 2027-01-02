@@ -1594,20 +1594,21 @@ describe('InputHandler', () => {
   });
   it('should parse big chunks in smaller subchunks', async () => {
     // max single chunk size is hardcoded as 131072
-    const calls: any[] = [];
+    const calls: number[] = [];
     bufferService.resize(10, 10);
     (inputHandler as any)._parser.parse = (data: Uint32Array, length: number) => {
-      calls.push([data.length, length]);
+      assert.isAtLeast(data.length, length);
+      calls.push(length);
     };
     await inputHandler.parseP('12345');
     await inputHandler.parseP('a'.repeat(10000));
     await inputHandler.parseP('a'.repeat(200000));
     await inputHandler.parseP('a'.repeat(300000));
     assert.deepEqual(calls, [
-      [4096, 5],
-      [10000, 10000],
-      [131072, 131072], [131072, 200000 - 131072],
-      [131072, 131072], [131072, 131072], [131072, 300000 - 131072 - 131072]
+      5,
+      10000,
+      131072, 200000 - 131072,
+      131072, 131072, 300000 - 131072 - 131072
     ]);
   });
   describe('windowOptions', () => {

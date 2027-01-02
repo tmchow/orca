@@ -101,7 +101,7 @@ let $temp = 0;
  * each function's header comment.
  */
 export class InputHandler extends Disposable implements IInputHandler {
-  private _parseBuffer: Uint32Array = new Uint32Array(4096);
+  private _parseBuffer: Uint32Array = new Uint32Array(0);
   private _stringDecoder: StringToUtf32 = new StringToUtf32();
   private _utf8Decoder: Utf8ToUtf32 = new Utf8ToUtf32();
   private _windowTitle = '';
@@ -518,7 +518,7 @@ export class InputHandler extends Disposable implements IInputHandler {
     }
 
     // Orca: a paused handler still owns the decoded chunk until its final continuation.
-    this._parseBuffer = releaseParseBuffer(this._parseBuffer);
+    this._parseBuffer = releaseParseBuffer(this._parseBuffer, data.length + 1);
 
     // Attempt both notifications, keeping the original error if a listener also throws.
     if (this._activeBuffer.x !== cursorStartX || this._activeBuffer.y !== cursorStartY) {
