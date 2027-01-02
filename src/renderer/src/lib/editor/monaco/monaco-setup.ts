@@ -28,6 +28,7 @@ import { registerKotlinLanguage } from '@/lib/monaco-languages/register-kotlin'
 import { registerPythonLanguage } from '../../monaco-languages/register-python'
 import { registerPhpLanguage } from '@/lib/monaco-languages/register-php'
 import { registerOcamlLanguage } from '@/lib/monaco-languages/register-ocaml'
+import { registerPowerShellLanguage } from '@/lib/monaco-languages/register-powershell'
 import { registerPrismaLanguage } from '@/lib/monaco-languages/register-prisma'
 import { registerQuartoLanguage } from '../../monaco-languages/register-quarto'
 import { registerRubyLanguage } from '@/lib/monaco-languages/register-ruby'
@@ -144,6 +145,7 @@ runMonacoSetupSteps([
   ['Ruby language registration', () => registerRubyLanguage(monaco)],
   ['PHP language registration', () => registerPhpLanguage(monaco)],
   ['OCaml language registration', () => registerOcamlLanguage(monaco)],
+  ['PowerShell language registration', () => registerPowerShellLanguage(monaco)],
   ['Prisma language registration', () => registerPrismaLanguage(monaco)],
   ['Rust language registration', () => registerRustLanguage(monaco)],
   ['Scala language registration', () => registerScalaLanguage(monaco)],

@@ -39,6 +39,11 @@ declare module 'monaco-editor/esm/vs/basic-languages/kotlin/kotlin.js' {
   export const language: languages.IMonarchLanguage
 }
 
+declare module 'monaco-editor/esm/vs/basic-languages/powershell/powershell.js' {
+  import type { languages } from 'monaco-editor'
+  export const language: languages.IMonarchLanguage
+}
+
 declare module 'monaco-editor/esm/vs/basic-languages/ruby/ruby.js' {
   import type { languages } from 'monaco-editor'
   export const language: languages.IMonarchLanguage
