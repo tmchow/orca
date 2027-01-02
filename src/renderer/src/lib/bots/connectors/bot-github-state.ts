@@ -79,6 +79,7 @@ const github = createConnectorHostState<BotGitHubView>({
 })
 
 export const readBotGitHub = github.read
+export const readBotGitHubOnShow = github.readOnShow
 export const refreshBotGitHub = github.refresh
 /** Every change to any host's read state or wait. */
 export const subscribeBotGitHub = github.subscribe

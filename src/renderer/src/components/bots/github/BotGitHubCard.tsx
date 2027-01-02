@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useContext, useEffect } from 'react'
 import { toast } from 'sonner'
 import { useConfirmationDialog } from '@/lib/confirmation/confirmation-dialog-context'
 import { GitHubIcon } from '@/components/icons/GitHubIcon'
@@ -7,8 +7,10 @@ import { readBots, setBotConnection, updateBot } from '@/lib/bot-catalog'
 import {
   type BotGitHubView,
   readBotGitHub,
+  readBotGitHubOnShow,
   useBotGitHub
 } from '@/lib/bots/connectors/bot-github-state'
+import { BotConnectorPageShown, BotConnectorRowKey } from '@/lib/bots/settings/bot-connector-page'
 import { useMaySetBotConnection } from '@/lib/bot-host-status'
 import { isSameBot } from '@/lib/bot-hosts'
 import { botMemberKey, botMembersFrom, type Bot } from '#shared/bot-types'
@@ -52,6 +54,15 @@ export function useGitHubCard(
   ghHost: string | null
 } {
   const view = useBotGitHub(bot.hostId)
+  const page = useContext(BotConnectorPageShown)
+  const rowKey = useContext(BotConnectorRowKey)
+  const onPage = rowKey !== null && page === rowKey
+  // The list keeps connector rows mounted, so opening this page reads again what may have changed (gh sign-in).
+  useEffect(() => {
+    if (onPage) {
+      void readBotGitHubOnShow(bot.hostId)
+    }
+  }, [bot.hostId, onPage])
   const login =
     view.status === 'ready' && installation
       ? gitHubUserFor(view.github, installation.installationId)?.login
