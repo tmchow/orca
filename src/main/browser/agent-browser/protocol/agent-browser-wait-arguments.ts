@@ -48,6 +48,10 @@ export function agentBrowserWaitArguments(options: AgentBrowserWaitOptions): {
   conditionTimeoutMs?: number
   processTimeoutMs?: number
 } {
+  // agent-browser applies --state only to selector waits; pauses and --state visible would drop it.
+  if (options.state && !options.selector) {
+    throw new BrowserError('invalid_argument', 'Wait --state can only be used with --selector.')
+  }
   if (isBrowserWaitPause(options)) {
     if (options.timeout == null) {
       return { args: ['wait'] }
