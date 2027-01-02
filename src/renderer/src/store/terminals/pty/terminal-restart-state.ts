@@ -2,7 +2,7 @@ import {
   applyCodexAccountChangeInvalidation,
   isSameCodexRestartNoticeAccount
 } from './codex-restart-notice-account-identity'
-import type { AccountRestartAgent } from '../terminal-contracts'
+import type { AccountRestartAgent, CodexRestartNotice } from '../terminal-contracts'
 import type { TerminalSlice } from '../terminal-state'
 import type { AppStoreGet, AppStoreSet } from '../../types'
 
@@ -10,6 +10,63 @@ import type { AppStoreGet, AppStoreSet } from '../../types'
 function dropQueuedCodexRestart(pending: Record<string, AccountRestartAgent>, ptyId: string): void {
   if (pending[ptyId] === 'codex') {
     delete pending[ptyId]
+  }
+}
+
+/** What an account switch leaves of a pane's notice; null when the pane is back on its launch account. */
+function decideCodexRestartNotice(
+  existing: CodexRestartNotice | undefined,
+  notice: Parameters<TerminalSlice['markCodexRestartNotices']>[0][number]
+): { notice: CodexRestartNotice; consentInvalidated: boolean } | null {
+  // Read launch account ID/label from one source or they can describe different accounts.
+  const launch = existing ?? notice
+  const target = { id: notice.nextAccountId, label: notice.nextAccountLabel }
+  // Why: a live Codex pane keeps its original launch account until it actually restarts, so A -> B -> A must not leave a stale restart notice.
+  if (
+    isSameCodexRestartNoticeAccount(
+      { id: launch.previousAccountId, label: launch.previousAccountLabel },
+      target
+    )
+  ) {
+    return null
+  }
+  const laneKey = notice.laneKey ?? existing?.laneKey
+  const consentInvalidated = Boolean(
+    existing?.restartRequested &&
+    existing.restartConsent &&
+    !isSameCodexRestartNoticeAccount(
+      {
+        id: existing.restartConsent.nextAccountId,
+        label: existing.restartConsent.nextAccountLabel
+      },
+      target
+    )
+  )
+  const keepRestartRequested = Boolean(existing?.restartRequested && !consentInvalidated)
+  return {
+    consentInvalidated,
+    notice: {
+      previousAccountLabel: launch.previousAccountLabel,
+      nextAccountLabel: notice.nextAccountLabel,
+      ...(launch.previousAccountId === undefined
+        ? {}
+        : { previousAccountId: launch.previousAccountId }),
+      ...(notice.nextAccountId === undefined ? {} : { nextAccountId: notice.nextAccountId }),
+      ...(laneKey ? { laneKey } : {}),
+      // Bulk consent stays bound to its consented destination; legacy single-pane requests keep their prior behavior.
+      ...(keepRestartRequested ? { restartRequested: true as const } : {}),
+      ...(keepRestartRequested && existing?.restartConsent
+        ? { restartConsent: existing.restartConsent }
+        : {}),
+      // Dismissal covers one target account; re-ask only on target change, never same-account add/reauth that would reblock input.
+      ...(existing?.dismissed &&
+      isSameCodexRestartNoticeAccount(
+        { id: existing.nextAccountId, label: existing.nextAccountLabel },
+        target
+      )
+        ? { dismissed: true as const }
+        : {})
+    }
   }
 }
 
@@ -121,59 +178,16 @@ export function createTerminalRestartActions(
         const next = { ...s.codexRestartNoticeByPtyId }
         const nextPendingPaneAccountRestarts = { ...s.pendingPaneAccountRestarts }
         for (const notice of notices) {
-          const existing = next[notice.ptyId]
-          // Read launch account ID/label from one source or they can describe different accounts.
-          const launch = existing ?? notice
-          const target = { id: notice.nextAccountId, label: notice.nextAccountLabel }
-          // Why: a live Codex pane keeps its original launch account until it actually restarts, so A -> B -> A must not leave a stale restart notice.
-          if (
-            isSameCodexRestartNoticeAccount(
-              { id: launch.previousAccountId, label: launch.previousAccountLabel },
-              target
-            )
-          ) {
+          const decision = decideCodexRestartNotice(next[notice.ptyId], notice)
+          if (decision === null) {
             delete next[notice.ptyId]
             dropQueuedCodexRestart(nextPendingPaneAccountRestarts, notice.ptyId)
             continue
           }
-          const laneKey = notice.laneKey ?? existing?.laneKey
-          const consentInvalidated = Boolean(
-            existing?.restartRequested &&
-            existing.restartConsent &&
-            !isSameCodexRestartNoticeAccount(
-              {
-                id: existing.restartConsent.nextAccountId,
-                label: existing.restartConsent.nextAccountLabel
-              },
-              target
-            )
-          )
-          if (consentInvalidated) {
+          if (decision.consentInvalidated) {
             dropQueuedCodexRestart(nextPendingPaneAccountRestarts, notice.ptyId)
           }
-          const keepRestartRequested = Boolean(existing?.restartRequested && !consentInvalidated)
-          next[notice.ptyId] = {
-            previousAccountLabel: launch.previousAccountLabel,
-            nextAccountLabel: notice.nextAccountLabel,
-            ...(launch.previousAccountId === undefined
-              ? {}
-              : { previousAccountId: launch.previousAccountId }),
-            ...(notice.nextAccountId === undefined ? {} : { nextAccountId: notice.nextAccountId }),
-            ...(laneKey ? { laneKey } : {}),
-            // Bulk consent stays bound to its consented destination; legacy single-pane requests keep their prior behavior.
-            ...(keepRestartRequested ? { restartRequested: true as const } : {}),
-            ...(keepRestartRequested && existing?.restartConsent
-              ? { restartConsent: existing.restartConsent }
-              : {}),
-            // Dismissal covers one target account; re-ask only on target change, never same-account add/reauth that would reblock input.
-            ...(existing?.dismissed &&
-            isSameCodexRestartNoticeAccount(
-              { id: existing.nextAccountId, label: existing.nextAccountLabel },
-              target
-            )
-              ? { dismissed: true as const }
-              : {})
-          }
+          next[notice.ptyId] = decision.notice
           noticedPtyIds.push(notice.ptyId)
         }
         return {
