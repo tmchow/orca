@@ -288,6 +288,11 @@ function BrowserDataImportDialogOpen(props: BrowserDataImportDialogProps) {
           () => step !== 'results' && folder.path.trim() !== ''
         )}
         onEscapeKeyDown={(event) => {
+          // A held Escape that went back a step or closed a nested picker must not cascade further.
+          if (event.repeat) {
+            event.preventDefault()
+            return
+          }
           if (canBack) {
             event.preventDefault()
             back()
