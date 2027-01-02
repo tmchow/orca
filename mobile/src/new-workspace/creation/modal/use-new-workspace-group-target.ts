@@ -195,15 +195,15 @@ export function useGroupWorkspaceCreate(args: {
         client: group.host.client,
         agent: args.agent === '__blank__' ? null : args.agent,
         prompt: args.prompt.trim(),
-        sessionOptions: args.sessionOptions
+        sessionOptions: args.sessionOptions,
+        // Without a sent card the launcher stays busy until this finishes.
+        reconnectWaitMs: sent ? undefined : AMBIGUOUS_RECONNECT_WAIT_MS
       }
       const result = isNoProject(group)
         ? await startThreadWithoutProject({
             ...launch,
             hostId: args.hostId,
-            hostSettings: args.hostSettings,
-            // Without a sent card the launcher stays busy until this finishes.
-            reconnectWaitMs: sent ? undefined : AMBIGUOUS_RECONNECT_WAIT_MS
+            hostSettings: args.hostSettings
           })
         : await createGroupWorkspace({
             ...launch,

@@ -9,6 +9,7 @@ import { readAgentLaunchCreateOutcome } from '../../session/agent-launch/agent-l
 import type { RpcClient } from '../../transport/rpc/rpc-client-contract'
 import { RpcIncompatibleReplyError } from '../../transport/rpc/rpc-incompatible-reply-error'
 import { isRpcDeliveryUnknown } from '../../transport/rpc/rpc-delivery-ambiguity'
+import { sendRememberedWrite } from '../../transport/rpc/remembered-write'
 import { bindDeferredRpcOperation, defineRpcOperation } from '../../transport/rpc/rpc-operation'
 import { rpcResultVariant } from '../../transport/rpc/rpc-operation-result-reader'
 import { agentLaunchRun } from './mobile-workspace-create-operations'
@@ -59,6 +60,8 @@ export async function createGroupWorkspace(args: {
   prompt?: string
   sessionOptions?: Readonly<Record<string, string>>
   nativeChatDefault?: boolean
+  /** Shorter where no sent card holds the launcher open. */
+  reconnectWaitMs?: number
 }): Promise<GroupWorkspaceCreateResult> {
   const create = { projectGroupId: args.projectGroupId, ...(args.name ? { name: args.name } : {}) }
   try {
@@ -90,11 +93,20 @@ export async function createGroupWorkspace(args: {
       }
       return { name: args.name, ...outcome }
     }
-    const created = folderWorkspaceCreateRun.interpret(
-      await folderWorkspaceCreateRun.request(args.client, create, {
-        timeoutMs: WORKTREE_CREATE_TIMEOUT_MS
-      })
+    // As for No Project: a lost reply asks the host for the answer, so a second tap can't make a second workspace.
+    const { reply } = await sendRememberedWrite(
+      args.client,
+      { method: folderWorkspaceCreateRun.operation.method, reconnectWaitMs: args.reconnectWaitMs },
+      (host, clientWriteId) =>
+        folderWorkspaceCreateRun.request(
+          host,
+          { ...create, clientWriteId },
+          {
+            timeoutMs: WORKTREE_CREATE_TIMEOUT_MS
+          }
+        )
     )
+    const created = folderWorkspaceCreateRun.interpret(reply)
     const warning = [created.warning, created.setupTrustMismatch ? setupSkippedNotice() : '']
       .filter(Boolean)
       .join(' ')
