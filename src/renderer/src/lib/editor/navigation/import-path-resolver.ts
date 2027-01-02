@@ -340,7 +340,12 @@ export async function resolveImportTargetPath(
     )
   const resolvePath = async (targetPath: string) => {
     let relCandidates: string[] = []
-    if (family === 'python' ? targetPath.startsWith('.') : isRelativeSpecifier(targetPath)) {
+    // Quoted C/C++ includes search beside the source even without a leading ./.
+    const localHeader = family === 'cpp' && !/^(?:[\\/]|[a-zA-Z]:)/.test(targetPath)
+    if (
+      localHeader ||
+      (family === 'python' ? targetPath.startsWith('.') : isRelativeSpecifier(targetPath))
+    ) {
       relCandidates = buildRelativeImportCandidates(
         currentRelativePath,
         targetPath,
