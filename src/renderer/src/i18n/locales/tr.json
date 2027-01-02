@@ -27709,9 +27709,11 @@
       "selectLabel": "Yeni sekmelerin profili",
       "inherit": "Tarayıcı ayarı ({{scope}})",
       "deletedOption": "Silinmiş profil",
+      "unavailableOption": "Kullanılamayan profil",
       "deleted": "Bu proje için seçilen profil silindi. Yeni sekmeler artık Tarayıcı ayarını kullanıyor.",
       "saveFailed": "Tarayıcı profili kaydedilemedi. Projenin bulunduğu bilgisayarda Orca’yı güncellemeniz gerekebilir.",
-      "loadFailed": "Bu projenin bağlı olduğu ana makineden tarayıcı profilleri yüklenemedi."
+      "loadFailed": "Bu projenin bağlı olduğu ana makineden tarayıcı profilleri yüklenemedi.",
+      "partialLoadFailed": "Bu projenin bağlı olduğu ana makineden bazı tarayıcı profilleri yüklenemedi."
     },
     "orchestrationCrew": {
       "openFailed": "{{name}}: {{detail}}",

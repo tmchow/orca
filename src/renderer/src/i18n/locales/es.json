@@ -26540,9 +26540,11 @@
       "selectLabel": "Perfil para pestañas nuevas",
       "inherit": "Ajuste del navegador ({{scope}})",
       "deletedOption": "Perfil eliminado",
+      "unavailableOption": "Perfil no disponible",
       "deleted": "Se eliminó el perfil elegido para este proyecto, así que las pestañas nuevas siguen el ajuste del navegador.",
       "saveFailed": "No se pudo guardar el perfil del navegador. Puede que el Orca del host de este proyecto necesite una actualización.",
-      "loadFailed": "No se pudieron cargar los perfiles del navegador desde el host de este proyecto."
+      "loadFailed": "No se pudieron cargar los perfiles del navegador desde el host de este proyecto.",
+      "partialLoadFailed": "No se pudieron cargar algunos perfiles del navegador desde el host de este proyecto."
     },
     "managed-runtime": {
       "cancelled": "Instalación cancelada.",

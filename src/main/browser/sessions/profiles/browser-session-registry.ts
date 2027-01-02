@@ -68,6 +68,7 @@ class BrowserSessionRegistry {
   private defaultPartition = ORCA_BROWSER_PARTITION
   private defaultProfileId: string | null = null
   private profileGeneration = 0
+  private profileMutationSeq = 0
   private startupHydrationAttempted = false
   private persistedProfilesComplete = false
   private recoveryInFlight: Promise<boolean> | null = null
@@ -88,10 +89,16 @@ class BrowserSessionRegistry {
     this.lazyInit.reset(options.allowUnreadKeychain === true)
     this.defaultProfileId = null
     this.profileGeneration += 1
+    this.profileMutationSeq += 1
     this.startupHydrationAttempted = false
     this.persistedProfilesComplete = false
     this.recoveryInFlight = null
     this.resetDefaultProfile(null)
+  }
+
+  private noteProfileMutation(): void {
+    this.profileMutationSeq += 1
+    this.recoveryInFlight = null
   }
 
   private resetDefaultProfile(source: BrowserSessionProfile['source']): void {
@@ -120,11 +127,19 @@ class BrowserSessionRegistry {
 
   // Restore persisted profile metadata without eagerly materializing Chromium StoragePartitions.
   async initializeBrowserSessionsFromPersistedState(): Promise<boolean> {
+    const generation = this.profileGeneration
+    const mutationSeq = this.profileMutationSeq
     const { metadataPath, defaultPartition, activeOrcaProfileId } = this
     const snapshot = await readBrowserSessionSnapshot(metadataPath, defaultPartition, 'startup')
+    if (generation !== this.profileGeneration) {
+      return false
+    }
     const { meta, profilesRead } = snapshot
     // Replay cookies before Chromium opens the live DB via session.fromPartition.
-    if (Object.keys(meta.pendingCookieImports).length > 0) {
+    if (
+      mutationSeq === this.profileMutationSeq &&
+      Object.keys(meta.pendingCookieImports).length > 0
+    ) {
       const staging = await import('../../cookies/staging/browser-session-cookie-staging')
       await staging
         .applyPendingBrowserCookieImports({
@@ -136,6 +151,14 @@ class BrowserSessionRegistry {
         .catch((error: unknown) =>
           console.warn('[browser-session] Pending cookie replay failed:', error)
         )
+      if (generation !== this.profileGeneration) {
+        return false
+      }
+    }
+    if (mutationSeq !== this.profileMutationSeq) {
+      this.lazyInit.deferIfUnmaterialized(this.getDefaultProfile().partition)
+      this.startupHydrationAttempted = true
+      return this.persistedProfilesComplete
     }
     if (meta.defaultSource && this.getDefaultProfile().source === null) {
       this.resetDefaultProfile(meta.defaultSource)
@@ -257,9 +280,15 @@ class BrowserSessionRegistry {
         this.profiles.invalidateSessionIndex()
         this.persistedProfilesComplete = hydrated
       },
-      persistMeta: (updates) => this.persistMeta(updates, true),
+      persistMeta: (updates) => {
+        this.persistMeta(updates, true)
+        this.noteProfileMutation()
+      },
       getDefaultProfileId: () => this.getDefaultProfileId(),
-      setDefaultProfileId: (profileId) => this.syncDefaultProfileId(profileId),
+      setDefaultProfileId: (profileId) => {
+        this.syncDefaultProfileId(profileId)
+        this.noteProfileMutation()
+      },
       clearPendingCookieImport: (partition) => this.clearPendingCookieImport(partition),
       onProfilesChanged: (change) => this.onProfilesChanged?.(change),
       defaultPartition: this.defaultPartition,
@@ -290,10 +319,15 @@ class BrowserSessionRegistry {
       return this.recoveryInFlight
     }
     const generation = this.profileGeneration
+    const mutationSeq = this.profileMutationSeq
     const { metadataPath, defaultPartition, activeOrcaProfileId } = this
+    const isStale = (): boolean =>
+      generation !== this.profileGeneration ||
+      mutationSeq !== this.profileMutationSeq ||
+      this.persistedProfilesComplete
     const recovery = (async (): Promise<boolean> => {
       const snapshot = await readBrowserSessionSnapshot(metadataPath, defaultPartition, 'startup')
-      if (generation !== this.profileGeneration || this.persistedProfilesComplete) {
+      if (isStale()) {
         return false
       }
       const { meta, profilesRead, fileMissing } = snapshot
@@ -319,7 +353,7 @@ class BrowserSessionRegistry {
           .catch((error: unknown) =>
             console.warn('[browser-session] Pending cookie replay failed:', error)
           )
-        if (generation !== this.profileGeneration || this.persistedProfilesComplete) {
+        if (isStale()) {
           return false
         }
       }

@@ -15,7 +15,7 @@ function profile(id: string, label: string, managed = false): BrowserSessionProf
   }
 }
 
-function fixture(browserProfileId?: string) {
+function fixture(browserProfileId?: string, complete = true) {
   const repo: Repo = {
     id: 'repo-1',
     path: '/repos/acme-web',
@@ -36,7 +36,7 @@ function fixture(browserProfileId?: string) {
           profile('managed', 'Repo: other-repo', true)
         ]
       },
-      browserSessionProfilesCompleteByHostId: { local: true },
+      browserSessionProfilesCompleteByHostId: complete ? { local: true } : {},
       fetchBrowserSessionProfiles: async () => {}
     },
     render: () => <RepositoryBrowserProfileSection repo={repo} updateRepo={() => {}} />
@@ -46,3 +46,5 @@ function fixture(browserProfileId?: string) {
 export const inherit = fixture()
 export const picked = fixture('work')
 export const deleted = fixture('gone')
+export const incomplete = fixture('work', false)
+export const incompleteUnverified = fixture('unloaded', false)

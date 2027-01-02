@@ -28836,8 +28836,10 @@
       "selectLabel": "Perfil para novas abas",
       "inherit": "Configuração do navegador ({{scope}})",
       "deletedOption": "Perfil excluído",
+      "unavailableOption": "Perfil indisponível",
       "deleted": "O perfil escolhido para este projeto foi excluído, então as novas abas seguem a configuração do navegador.",
       "loadFailed": "Não foi possível carregar os perfis de navegador do host deste projeto.",
+      "partialLoadFailed": "Não foi possível carregar alguns perfis de navegador do host deste projeto.",
       "saveFailed": "Não foi possível salvar o perfil do navegador. O Orca no host deste projeto pode precisar de uma atualização."
     },
     "managed-runtime": {

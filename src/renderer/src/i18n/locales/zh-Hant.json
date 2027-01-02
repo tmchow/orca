@@ -27438,8 +27438,10 @@
       "selectLabel": "新分頁的設定檔",
       "inherit": "瀏覽器設定（{{scope}}）",
       "deletedOption": "已刪除的設定檔",
+      "unavailableOption": "無法使用的設定檔",
       "deleted": "為此專案選擇的設定檔已被刪除，因此新分頁會改依照瀏覽器設定。",
       "loadFailed": "無法從此專案的主機載入瀏覽器設定檔。",
+      "partialLoadFailed": "無法從此專案的主機載入部分瀏覽器設定檔。",
       "saveFailed": "無法儲存瀏覽器設定檔。此專案主機上的 Orca 可能需要更新。"
     },
     "managed-runtime": {

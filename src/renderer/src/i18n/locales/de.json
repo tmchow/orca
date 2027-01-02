@@ -27441,8 +27441,10 @@
       "selectLabel": "Profil für neue Tabs",
       "inherit": "Browser-Einstellung ({{scope}})",
       "deletedOption": "Gelöschtes Profil",
+      "unavailableOption": "Nicht verfügbares Profil",
       "deleted": "Das für dieses Projekt gewählte Profil wurde gelöscht, daher folgen neue Tabs der Browser-Einstellung.",
       "loadFailed": "Browserprofile des Hosts dieses Projekts konnten nicht geladen werden.",
+      "partialLoadFailed": "Einige Browserprofile des Hosts dieses Projekts konnten nicht geladen werden.",
       "saveFailed": "Das Browser-Profil konnte nicht gespeichert werden. Orca auf dem Host dieses Projekts muss möglicherweise aktualisiert werden."
     },
     "managed-runtime": {
